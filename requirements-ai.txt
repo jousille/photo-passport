@@ -1,0 +1,6 @@
+-r requirements.txt
+numpy>=2,<2.3
+torch>=2.6,<3
+sentence-transformers==5.1.2
+transformers==4.57.3
+opencv-python-headless>=4.12,<5

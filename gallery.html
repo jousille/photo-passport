@@ -1,0 +1,572 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Photo Passport</title>
+<style>
+*{box-sizing:border-box}body{--bg:#fcfaf7;--side:#f4efea;--ink:#32292c;--muted:#76686a;--rose:#efd4dc;--accent:#953d5e;margin:0;background:var(--bg);color:var(--ink);font:15px system-ui,sans-serif}
+body.dark{--bg:#211e22;--side:#2e292e;--ink:#fff9f4;--muted:#c4b7bc;--rose:#60394b;--accent:#f6b8cd}
+button,input{font:inherit;color:inherit;border:0;background:none;border-radius:10px;padding:12px;cursor:pointer}
+button:hover,.active{background:var(--rose)}
+aside{position:fixed;inset:0 auto 0 0;width:235px;padding:38px 20px;background:var(--side);display:flex;flex-direction:column;gap:5px}
+aside button{text-align:left}aside span{font-size:21px;display:inline-block;width:34px;vertical-align:middle}
+.brand,h1{font:normal 28px Georgia,serif;letter-spacing:-1px}.brand{margin:0 8px 50px}.brand i{color:var(--accent)}
+small{font-size:11px;letter-spacing:2px;color:var(--muted);margin:8px;text-transform:uppercase}
+main{margin-left:235px;padding:38px 4vw}header,footer{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+h1{font-size:44px;margin:0}input{background:var(--side);cursor:text;width:min(330px,100%);padding:14px 20px}
+#status,footer,figcaption{color:var(--muted)}#status{margin:12px 0 30px}
+#grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(190px,100%),1fr));gap:22px 12px}
+figure{margin:0;position:relative;min-width:0}.tile{padding:0;display:grid;place-items:center;background:var(--side);width:100%;aspect-ratio:1;overflow:hidden}
+img{width:100%;height:100%;object-fit:cover;min-height:0}
+.star{position:absolute;top:8px;right:8px;background:#23192699;color:white;font-size:23px;border-radius:50%;width:37px;height:37px;padding:0}
+.star:hover,.star.on{color:#932343;background:#ffdfeb}
+figcaption{font-size:13px;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;margin-top:7px}
+footer{margin-top:28px}button:disabled{opacity:.35;cursor:default}
+dialog{background:var(--bg);color:var(--ink);border:none;border-radius:15px;max-width:92vw;overflow-wrap:anywhere;text-align:center}
+dialog::backdrop{background:#131017cc}dialog img{display:block;max-height:72vh;max-width:85vw;object-fit:contain}
+@media(max-width:780px){aside{position:static;flex-direction:row;width:auto;flex-wrap:wrap;padding:12px}.brand{width:100%;margin:5px}aside small{display:none}aside button{padding:6px}main{margin:0;padding:20px}h1{font-size:32px}#grid{grid-template-columns:1fr 1fr}}
+
+section{margin-top:26px}#years{display:flex;gap:6px;flex-wrap:wrap}
+#years button,#back{font-size:14px;padding:8px 15px;border-radius:22px;background:var(--side)}
+#years button.active,#years button:hover,#back:hover{background:var(--rose)}
+#grid.groups{grid-template-columns:repeat(auto-fill,minmax(min(260px,100%),1fr));gap:28px 20px}
+.group{padding:0;text-align:left;min-width:0;overflow:hidden}
+.group .tile{aspect-ratio:1.52;position:relative}
+.group b{font:23px Georgia,serif;display:block;margin:12px 4px 5px;overflow-wrap:anywhere}
+.group em{font:13px system-ui;color:var(--muted);display:block;padding:0 4px 8px;overflow-wrap:anywhere}
+.tile img{position:absolute;inset:0}.tile{position:relative}
+#status{overflow-wrap:anywhere}
+#picture{min-width:220px}dialog{width:min(900px,90vw)}
+dialog img{height:66vh}dialog p{max-width:720px;margin:16px auto}
+aside{overflow:auto}
+@media(max-width:780px){#grid.groups{grid-template-columns:1fr}.brand{font-size:25px}}
+
+#transfer{width:min(640px,94vw);text-align:left;padding:28px}
+#transfer h2{font:30px Georgia,serif;margin:0 0 16px}
+#transfer p{line-height:1.6}
+#summary{background:var(--side);border-radius:14px;padding:16px;white-space:pre-wrap;line-height:1.7}
+#transfer progress{width:100%;accent-color:var(--accent)}
+#choose,#copy{background:var(--rose);margin:4px 0}
+#transfer .muted{font-size:14px;color:var(--muted)}
+#openTransfer{color:var(--accent)}
+#tree{text-align:left;max-height:35vh;overflow:auto;margin:12px 0}
+#tree details{border-bottom:1px solid var(--side);padding:10px 0}
+#tree summary{cursor:pointer;color:var(--accent);font-weight:500}
+#tree label{display:block;margin:12px 0}
+#tree input{margin:6px 0;width:100%;cursor:text}
+#tree details div{display:flex;align-items:center;gap:10px;font-size:13px;margin-bottom:8px}
+#tree img{width:50px;height:50px;border-radius:8px}
+#sort,#applyNames{background:var(--rose);margin:4px 0}
+
+#clean{width:min(1040px,94vw);padding:clamp(15px,3vw,38px);text-align:left}
+#clean h2{font:34px Georgia,serif;margin:0}
+#clean header{align-items:center}
+#clean p{margin:10px 0;line-height:1.55;color:var(--muted)}
+#clean nav{display:flex;flex-wrap:wrap;gap:5px;margin:15px 0}
+#clean progress{width:100%;accent-color:var(--accent)}
+#runClean{background:var(--rose)}
+#clean .metric{font:26px Georgia,serif;color:var(--accent);margin:20px 0 4px}
+#clean article{padding:16px;background:var(--side);border-radius:14px;margin-bottom:12px}
+#clean h3{font-size:15px;font-weight:500;margin:0 0 12px}
+#clean .compare{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(205px,100%),1fr));gap:14px}
+#clean .tile{background:var(--bg);aspect-ratio:1.4}
+#clean .tile img{object-fit:contain}
+#clean figcaption{white-space:normal;overflow-wrap:anywhere;line-height:1.45}
+#clean strong{font-weight:500;color:var(--accent)}
+#cleanZoom img{max-height:70vh}
+#clean .qualityList{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(230px,100%),1fr));gap:10px}
+#clean .qualityList article{margin:0}
+#clean .qualityList .compare{display:block}
+#smart{width:min(1050px,94vw);text-align:left;padding:28px}
+#smart h2{font:32px Georgia,serif;margin:0}
+#smart p{color:var(--muted);line-height:1.5}
+#smart progress{width:100%;accent-color:var(--accent)}
+#smart form{display:flex;gap:8px;margin:14px 0}
+#smart form input{flex:1;min-width:0}
+#smart form button,#analyse{background:var(--rose)}
+#smartGrid{display:grid;gap:14px;grid-template-columns:repeat(auto-fill,minmax(min(160px,100%),1fr))}
+#smartGrid input{width:100%;padding:8px;cursor:text}
+#smartGrid img{object-fit:contain}
+#smartGrid canvas{width:100%}
+#smartGrid figure button{padding:6px}
+#smartGrid .tile{padding:0}
+#smartGrid .original{font-size:12px;color:var(--muted);overflow-wrap:anywhere}
+#smart details{margin:12px 0}
+#smart summary{cursor:pointer}
+#albumInfo{font-size:14px;color:var(--muted);line-height:1.6}
+#albumInfo button,.editFace{color:var(--accent);padding:8px 10px;background:var(--side);margin:6px}
+#grid.portraits{grid-template-columns:repeat(auto-fill,minmax(min(190px,100%),1fr))}
+.portraits .tile{aspect-ratio:1;border-radius:50%}
+.portraits canvas{width:100%}
+.portraits .group{text-align:center}
+#editPerson{width:min(460px,94vw);padding:26px}
+#faceSample canvas{width:144px;border-radius:50%}
+#faceName{display:block;margin:14px auto}
+#editPerson form button[type=submit]{background:var(--rose)}
+#mapFrame{position:relative;overflow:hidden;aspect-ratio:2/1;border-radius:20px;touch-action:none;background:var(--side);cursor:grab}
+#mapFrame:active{cursor:grabbing}
+#earth{position:absolute;inset:0;pointer-events:none;transform-origin:0 0;opacity:.75;user-select:none}
+.dark #earth{opacity:.45}
+.pin{position:absolute;transform:translate(-50%,-50%);min-width:32px;min-height:32px;border-radius:24px;padding:5px 8px;background:#942c53;color:white;border:2px solid white;box-shadow:0 2px 10px #41222f35;font-size:12px}
+.pin:hover,.pin:focus{background:#60223a;z-index:2}
+#mapTools{display:flex;align-items:center;gap:8px;margin:8px 0 18px;flex-wrap:wrap}
+#mapTools button,#nearby button{background:var(--side);padding:8px 14px}
+#mapTools span{font-size:12px;color:var(--muted)}
+#albumInfo:not(:empty){margin-bottom:16px}
+#studio{width:min(1220px,96vw);max-width:96vw;padding:20px;text-align:left}
+#studio h2{font:30px Georgia,serif;margin:0}
+#workspace{display:grid;grid-template-columns:minmax(0,1fr) 345px;gap:24px;margin:14px 0}
+#studio fieldset{border:0;margin:0;min-width:0;max-height:65vh;overflow:auto;padding:12px;background:var(--side);border-radius:16px}
+#studio label{display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:14px;padding:6px 0}
+#studio input[type=range]{padding:0;accent-color:var(--accent);width:44%;background:none;cursor:pointer}
+#studio output{width:34px;text-align:right;font-variant-numeric:tabular-nums}
+#studio select,#lookName{max-width:58%;background:var(--bg);color:var(--ink);border:none;padding:8px;border-radius:8px}
+#lookName{max-width:100%;margin:10px 0}
+#studio summary{padding:9px 0;cursor:pointer;color:var(--accent)}
+#studio footer{margin-top:12px}
+#exportEdit,#editSelection,#editOne{background:var(--rose);color:var(--ink)}
+#studioStatus{font-size:14px;color:var(--accent);white-space:pre-line;max-height:12vh;overflow:auto}
+.proof{text-align:center;align-self:center;min-width:0}
+#stage{position:relative;background:var(--side);border-radius:12px;overflow:hidden;height:48vh}
+#stage canvas{width:100%;height:100%;object-fit:contain;position:absolute;inset:0}
+#studio #split{justify-content:center;gap:12px;color:var(--muted)}
+#studio #compare{width:72%}
+#photoName{color:var(--muted);font-size:13px}
+#selection{background:var(--side);padding:6px;border-radius:10px;margin-bottom:16px}
+.batchPick{position:absolute;left:8px;top:8px;border-radius:50%;background:var(--bg);padding:0;width:34px;height:34px;border:2px solid var(--accent)}
+.batchPick[aria-pressed=true]{background:var(--accent);color:var(--bg)}
+@media(max-width:830px){#workspace{grid-template-columns:1fr;gap:10px}#stage{height:32vh}#studio fieldset{max-height:37vh}#studio{padding:10px}}
+#picture video{display:block;width:100%;max-height:54vh;background:#17151a;border-radius:12px}
+#clipForm,#projectTools{margin:8px 0;padding:10px;background:var(--side);border-radius:12px}
+#clipForm select,#projectTools select,#clipForm textarea,#clipForm input{background:var(--bg);color:var(--ink);font:inherit;border:0;border-radius:8px;padding:9px;margin:4px;max-width:96%}
+#clipForm textarea{width:96%;display:block;margin:8px auto}
+#clipForm button[type=submit]{background:var(--rose)}
+#shapeInfo,#savedClip{font-size:13px;color:var(--muted)}
+#clean input[type=checkbox]{width:18px;height:18px;vertical-align:middle;accent-color:var(--accent)}
+#clean label{cursor:pointer;display:block;padding:7px 0;overflow-wrap:anywhere}
+#removedFiles{max-height:34vh;overflow:auto}
+#removeCopies,#sendEvents{background:var(--accent);color:white;margin-bottom:12px}
+#clean [hidden]{display:none}
+</style>
+<aside>
+<div class="brand">Photo <i>Passport</i></div>
+<small>Фототека</small>
+<button class="active" data-view="all"><span>▦</span>Все файлы</button>
+<button data-view="time"><span>◷</span>Хронология</button>
+<button id="openClean"><span>✧</span>Интеллектуальный разбор</button>
+<button data-view="events"><span>▤</span>События</button>
+<button data-view="portraits"><span>♙</span>Люди</button>
+<button data-view="places"><span>◎</span>Места</button>
+<button data-view="travel"><span>⌖</span>Карта поездок</button>
+<button data-view="memories"><span>✧</span>Воспоминания</button>
+<button data-view="photo"><span>▧</span>Фотографии</button>
+<button data-view="content"><span>◧</span>Контент</button>
+<button data-view="video"><span>▷</span>Видео</button>
+<button data-view="fav"><span>♡</span>Избранное</button>
+<button data-view="unknown"><span>?</span>Без даты</button>
+<button id="studioMode"><span>◩</span>Фоторедактор</button>
+<button id="openSmart"><span>✧</span>Умный поиск</button>
+<button id="openTransfer"><span>⇩</span>Копия на диск</button>
+<button id="theme" style="margin-top:auto"><span>◐</span>Сменить тему</button>
+</aside>
+<main>
+<header><h1>Все файлы</h1><input type="search" placeholder="Поиск по имени или папке" aria-label="Поиск"></header>
+<section><div id="years"></div><button id="back" hidden>← К подборкам</button></section>
+<div id="projectTools" hidden>
+<select id="filterProject" aria-label="Выбор проекта"></select>
+<select id="filterKind" aria-label="Выбор типа"><option value="">Все материалы</option></select>
+<select id="filterStage" aria-label="Выбор статуса"><option value="">Все статусы</option></select>
+<select id="filterShape" aria-label="Ориентация"><option value="">Все форматы</option><option>Вертикальное</option><option>Горизонтальное</option><option>Квадрат</option></select>
+<button id="inspectClips">Определить формат видео</button><span id="shapeInfo"></span>
+<div>Откройте фото или видео, чтобы указать проект, статус и заметки. Для фильтра по ориентации определите формат видео.</div></div>
+<p id="status" aria-live="polite">Открываем каталог…</p>
+<div id="albumInfo"></div><div id="mapPanel" hidden>
+<div id="mapFrame"><img id="earth" src="earth.svg" alt="Карта мира" draggable="false"><div id="pins"></div></div>
+<div id="nearby"></div>
+<div id="mapTools"><button id="zoomIn" aria-label="Приблизить">+</button><button id="zoomOut" aria-label="Отдалить">−</button><button id="resetMap">Весь мир</button>
+<span>Числа показывают количество фото. Места приблизительные. Natural Earth · GeoNames</span></div>
+</div><div id="selection" hidden>
+<button id="editSelection">Обработать</button><button id="pickPage">Выбрать страницу</button><button id="clearBatch">Снять выбор</button><button id="endBatch">Выйти из выбора</button>
+</div><div id="grid"></div>
+<footer><button id="prev">← Назад</button><div id="page"></div><button id="next">Далее →</button></footer>
+</main>
+<dialog><div id="picture"></div><p></p><form id="clipForm" hidden>
+<input id="clip-project" maxlength="80" list="projects" placeholder="Название проекта" aria-label="Проект"><datalist id="projects"></datalist>
+<select id="clip-kind" aria-label="Роль материала"><option value="">Тип материала</option><option>Исходник</option><option>Фоновое видео</option><option>Обложка</option><option>Готовый ролик</option></select>
+<select id="clip-stage" aria-label="Статус"><option value="">Без статуса</option><option>Для монтажа</option><option>Не опубликовано</option><option>Использовано</option><option>Опубликовано</option></select>
+<textarea id="clip-note" maxlength="1000" placeholder="Заметки, фрагменты и идеи для Reels"></textarea>
+<button id="timeClip" type="button">+ Таймкод</button><button type="submit">Сохранить</button><span id="savedClip" role="status"></span>
+</form>
+<button id="earlier">←</button><button id="pick">♡</button><button id="editOne">Редактировать</button><button id="later">→</button>
+<button onclick="this.closest('dialog').close()">Закрыть</button></dialog>
+<dialog id="transfer">
+<h2>Копия на диск</h2>
+<p>Копируем всю открытую папку с вложенными альбомами. Фильтры галереи не влияют на выбор файлов.</p>
+<div id="summary"></div>
+<p id="notice" role="status"></p>
+<progress hidden></progress>
+<p class="muted">Сначала проверим место и дубликаты. Запись начнётся только после подтверждения. Можно закрыть окно, оставив программу запущенной.</p>
+<div id="tree"></div>
+<button id="sort">По годам и событиям</button>
+<button id="choose">Сохранить структуру папок</button>
+<button id="applyNames" hidden>Обновить план</button>
+<button id="copy" hidden>Подтвердить копирование</button>
+<button id="stop" hidden>Остановить после файла</button>
+<button id="hideTransfer">Закрыть</button>
+</dialog>
+<dialog id="clean">
+<header><h2>Интеллектуальный разбор</h2><button id="closeClean">Закрыть</button></header>
+<p>В готовой версии ИИ распознаёт сюжеты на компьютере. Первая проверка может занять время. Во время анализа можно вернуться в галерею. Файлы останутся на месте.</p>
+<button id="openBin">Корзина</button>
+<section id="recycle" hidden><p>Корзина этой папки занимает место на диске. Восстановление возвращает файл на прежнее место. Удаление навсегда необратимо.</p>
+<div id="removedFiles"></div><button id="restore">Восстановить выбранные</button><button id="purge">Удалить навсегда</button></section>
+<button id="runClean">Начать проверку</button>
+<button id="cancelClean" hidden>Остановить</button>
+<p id="cleanStatus" role="status"></p><progress hidden></progress>
+<div id="cleanResults" hidden>
+<div class="metric"></div><p>Оценка по точным копиям за вычетом защищённых файлов. Реальный объём зависит от файловой системы.</p>
+<nav></nav><p id="cleanHelp"></p>
+<button hidden id="sendEvents">План копирования по событиям</button>
+<button hidden id="removeCopies">Удалить выбранные</button>
+<div id="comparisons"></div>
+<button id="moreClean">Ещё группы</button>
+</div>
+</dialog>
+<dialog id="cleanZoom"><div></div><p></p><button>Закрыть</button></dialog>
+<dialog id="smart">
+<header><h2>Умный поиск</h2><button id="smartClose">Закрыть</button></header>
+<p>Анализ фотографий и лиц на этом компьютере. Снимки и имена остаются в локальном каталоге.</p>
+<details><summary>Как подключить модели</summary>
+<p>Один раз установите requirements-ai.txt и запустите local_models.py по инструкции в README. После загрузки моделей интернет не нужен.</p></details>
+<button id="analyse">Анализировать фото</button><button id="pauseAI" hidden>Остановить</button>
+<button id="people">Люди</button>
+<p id="aiState" role="status"></p><progress hidden></progress>
+<form><input aria-label="Запрос по содержанию" placeholder="Например, собака у моря" maxlength="250" required><button>Найти</button></form>
+<div id="prompts"></div>
+<p id="aiMessage" role="status"></p><div id="smartGrid"></div>
+<footer><button id="aiBack" hidden>← Назад</button><button id="aiNext" hidden>Далее →</button></footer>
+</dialog>
+<dialog id="aiZoom"><div></div><p></p><button>Закрыть</button></dialog>
+<dialog id="editPerson">
+<div id="faceSample"></div><p id="faceNote"></p>
+<form><input id="faceName" maxlength="64" placeholder="Имя" aria-label="Имя человека">
+<button type="submit">Сохранить</button><button type="button" id="separateFace">Выделить отдельно</button>
+<button type="button" onclick="this.closest('dialog').close()">Отмена</button></form></dialog>
+<dialog id="studio">
+<header><h2>Фоторедактор</h2><button id="exitStudio">Закрыть</button></header>
+<div id="workspace">
+<div class="proof">
+<div id="stage"><canvas id="original"></canvas><canvas id="adjusted"></canvas></div>
+<label id="split">До <input type="range" id="compare" value="50" min="0" max="100" aria-label="До и после"> После</label>
+<div><button id="older">←</button><span id="photoCounter"></span><button id="newer">→</button></div>
+<div id="photoName"></div>
+<p id="studioStatus" role="status"></p>
+</div>
+<fieldset id="adjustments">
+<label>Пресеты <select id="looks"></select></label>
+<label>Версии снимка <select id="versions"></select></label>
+<div id="sliders"></div>
+<details><summary>Кадрирование и поворот</summary>
+<label>Пропорции <select id="ratio"><option value="0">Исходные</option><option>1:1</option><option>4:5</option><option>3:4</option><option>9:16</option><option>16:9</option><option>3:2</option></select></label>
+<label>Поворот <select id="turn"><option value="0">0°</option><option value="1">90°</option><option value="2">180°</option><option value="3">270°</option></select></label>
+<div id="framing"></div>
+</details>
+<button id="undoEdit">Отменить</button><button id="resetEdit">Сбросить</button>
+<details id="savePanel"><summary>Сохранить настройки</summary>
+<input id="lookName" maxlength="64" placeholder="Название" aria-label="Название">
+<button id="newPreset">Как пресет</button><button id="newVersion">Как версию фото</button>
+<button id="removeEdit">Удалить выбранные настройки</button>
+</details>
+<label>Длинная сторона <select id="edge"><option value="0">Без уменьшения</option><option>3840</option><option>2048</option><option>1350</option><option>1080</option></select></label>
+<label>Качество JPEG <select id="quality"><option>95</option><option>100</option><option>90</option><option>80</option></select></label>
+</fieldset>
+</div>
+<footer><span id="editNote">Настройки применятся ко всем выбранным фото.</span>
+<button id="exportEdit">Экспорт JPEG</button><button id="stopEdit" hidden>Остановить после кадра</button></footer>
+</dialog>
+<script src="archive.js"></script><script src="albums.js"></script><script src="memories.js"></script>
+<script>
+const $=s=>document.querySelector(s), grid=$('#grid'), dlg=$('dialog')
+let items=[], view='all', page=0, year='', opened=null, previousPage=0, selected=0, current=[]
+const size=48
+const filters={all:x=>true,photo:x=>!x.video,video:x=>x.video,fav:x=>x.fav,unknown:x=>!x.stamp}
+const months='Январь Февраль Март Апрель Май Июнь Июль Август Сентябрь Октябрь Ноябрь Декабрь'.split(' ')
+function human(stamp){
+  if(!stamp)return 'Без даты'
+  const [y,m,d]=stamp.split('-')
+  if(!m)return y
+  return d?[d,m,y].join('.'):months[Number(m)-1]+' '+y
+}
+function preview(node,x,large=false){
+  if(x?.video&&large)return clipPreview(node,x)
+  if(!x||x.video){node.textContent='▷  Видео';return}
+  const img=new Image()
+  img.alt=x.file
+  img.loading=large?'eager':'lazy'
+  img.onerror=()=>{if(node.contains(img))node.textContent='Нет превью'}
+  img.src=(large?'large/':'thumb/')+x.id
+  node.replaceChildren(img)
+}
+async function favorite(x,button){
+  button.disabled=true
+  try{
+    const res=await fetch('favorite/'+x.id,{method:'POST'})
+    if(!res.ok)throw Error()
+    x.fav=await res.json()
+    if(dlg.open)$('#pick').textContent=x.fav?'♥ В избранном':'♡ В избранное'
+    else render()
+  }catch{alert('Не удалось сохранить отметку')}
+  finally{button.disabled=false}
+}
+function show(index){
+  const x=current[index]
+  if(!x)return
+  selected=index
+  showProject(x)
+  $('#editOne').hidden=x.video
+  preview($('#picture'),x,true)
+  $('dialog p').textContent=x.name+' · '+human(x.stamp)+(x.date?' · EXIF':x.stamp?' · по папке':'')
+  $('#earlier').disabled=index===0
+  $('#later').disabled=index===current.length-1
+  $('#pick').textContent=x.fav?'♥ В избранном':'♡ В избранное'
+  if(!dlg.open)dlg.showModal()
+}
+$('#earlier').onclick=()=>show(selected-1)
+$('#later').onclick=()=>show(selected+1)
+$('#pick').onclick=()=>favorite(current[selected],$('#pick'))
+dlg.onkeydown=e=>{
+  if(e.target.closest('video,form'))return
+  if(e.key==='ArrowLeft')show(selected-1)
+  if(e.key==='ArrowRight')show(selected+1)
+}
+dlg.onclose=()=>{$('#picture').replaceChildren();page=Math.floor(selected/size);render()}
+function fileCard(x,index){
+  const card=document.createElement('figure')
+  card.innerHTML='<button class="tile"></button><button class="star" aria-label="Избранное"></button><figcaption></figcaption>'
+  const [tile,star,label]=card.children
+  preview(tile,x)
+  label.textContent=view==='content'?[x.content?.project,x.content?.stage,x.file].filter(Boolean).join(' · '):x.file
+  if(view==='content'&&x.details)tile.textContent='▷ '+x.details
+  tile.title=x.name
+  tile.onclick=()=>show(index)
+  star.classList.toggle('on',x.fav)
+  star.textContent=x.fav?'♥':'♡'
+  star.setAttribute('aria-pressed',x.fav)
+  star.onclick=()=>favorite(x,star)
+  if(batchMode&&!x.video)attachPick(card,x)
+  if(view==='portraits'&&opened)faceActions(card,opened.faces.get(x.id))
+  return card
+}
+function groupCard(g){
+  const card=document.createElement('button')
+  card.className='group'
+  card.innerHTML='<span class="tile"></span><b></b><em></em>'
+  const [tile,title,detail]=card.children
+  preview(tile,g.cover)
+  if(view==='portraits')faceCover(tile,g)
+  const date=human(g.start)+(g.end!==g.start?' – '+human(g.end):'')
+  title.textContent=view==='time'?date:g.title
+  detail.textContent=(g.subtitle?g.subtitle+' · ':view==='events'?date+' · ':'')+'Файлов: '+g.files.length
+  card.title=g.key
+  card.onclick=()=>{previousPage=page;opened=g;page=0;render();scrollTo(0,0)}
+  return card
+}
+function render(){
+  const query=$('input').value.trim().toLowerCase().replaceAll('_',' ')
+  const album=['portraits','places','travel','memories'].includes(view)
+  const grouped=album||view==='time'||view==='events'
+  albumHelp()
+  projectControls()
+  $('input').placeholder=album?(view==='memories'?'Год или «В этот день»':view==='portraits'?'Имя человека':'Город или страна'):'Поиск по имени или папке'
+  const groups=grouped&&!opened
+  $('#back').hidden=!opened
+  const years=$('#years')
+  years.replaceChildren()
+  const rows=view==='content'?items.filter(x=>projectMatch(x)&&projectInfo(x).includes(query)):album?(opened?.files||[]):(opened?opened.files:items).filter(x=>(grouped||filters[view](x))&&x.search.includes(query))
+  let list=rows
+  $('#mapPanel').hidden=!(groups&&view==='travel')
+  if(view==='memories'&&opened?.all)memoryToggle()
+  if(groups&&view==='memories')list=memoriesView(query)
+  else if(groups&&view==='travel')list=travelGroups(query)
+  else if(groups&&album)list=albumCards(query)
+  else if(groups){
+    list=collections(rows,view==='events')
+    const options=[...new Set(list.map(g=>g.start.slice(0,4)||'?'))]
+    if(!options.includes(year))year=''
+    for(const y of ['',...options]){
+      const b=document.createElement('button')
+      b.textContent=y==='?'?'Без даты':y||'Все годы'
+      b.classList.toggle('active',year===y)
+      b.onclick=()=>{year=y;page=0;render()}
+      years.append(b)
+    }
+    if(year)list=list.filter(g=>(g.start.slice(0,4)||'?')===year)
+  }
+  current=groups?[]:rows
+  const pages=Math.ceil(list.length/size)
+  page=Math.max(0,Math.min(page,pages-1))
+  $('h1').textContent=opened?(view==='time'?human(opened.start):opened.title):$('aside .active').lastChild.textContent
+  const description=groups?'Подборок: '+list.length+' · Файлов: '+list.reduce((n,g)=>n+g.files.length,0):
+    (opened&&view==='events'&&opened.key?opened.key+' · ':'')+'Файлов: '+list.length
+  $('#status').textContent=list.length?description:'Здесь пока нет файлов'
+  if(view==='travel'&&!list.length)$('#status').textContent=query?'Места не найдены':'Нет фото с доступной геометкой'
+  if(view==='portraits'&&albumStatus)$('#status').textContent=albumStatus
+  grid.classList.toggle('portraits',view==='portraits'&&groups)
+  $('#prev').disabled=!page
+  $('#next').disabled=page+1>=pages
+  $('#page').textContent=pages?page+1+' / '+pages:''
+  grid.classList.toggle('groups',groups)
+  grid.replaceChildren(...list.slice(page*size,(page+1)*size).map((x,i)=>groups?groupCard(x):fileCard(x,page*size+i)))
+}
+for(const b of document.querySelectorAll('[data-view]'))b.onclick=()=>{
+  $('aside .active').classList.remove('active')
+  b.classList.add('active')
+  view=b.dataset.view
+  opened=null;year='';page=0;$('input').value=''
+  if(view==='travel')resetMap()
+  if(view==='portraits')loadPortraits();else render()
+}
+$('#back').onclick=()=>{opened=null;page=previousPage;render()}
+$('#theme').onclick=()=>document.body.classList.toggle('dark')
+$('input').oninput=()=>{page=0;opened=null;if(view==='travel')resetMap();render()}
+$('#prev').onclick=()=>{page--;render();scrollTo(0,0)}
+$('#next').onclick=()=>{page++;render();scrollTo(0,0)}
+</script><script src="clips.js"></script><script src="travel.js"></script><script src="editor.js"></script><script>
+fetch('items').then(r=>r.json()).then(data=>{
+  items=data.map(describe).sort((a,b)=>(b.date||b.stamp).localeCompare(a.date||a.stamp))
+  render()
+}).catch(()=>$('#status').textContent='Не удалось открыть каталог')
+</script>
+<script>
+const transferDialog=$('#transfer')
+let timer, planToken='', sequence=0
+function bytes(n){
+  const i=Math.min(4,Math.floor(Math.log2(Math.max(1,n))/10))
+  return (n/1024**i).toLocaleString('ru',{maximumFractionDigits:2})+' '+['Б','КиБ','МиБ','ГиБ','ТиБ'][i]
+}
+const edits=new Map()
+function showPlan(s){
+  const tree=$('#tree')
+  tree.replaceChildren()
+  edits.clear()
+  $('#applyNames').hidden=true
+  if(!s.sorted||!s.preview||!Object.keys(s.preview).length)return
+  const files=new Map(items.map(x=>[x.name,x]))
+  const groups=Object.entries(s.preview)
+  const heading=document.createElement('h3')
+  heading.textContent='Будущие папки · '+groups.length
+  tree.append(heading)
+  const hint=document.createElement('p')
+  hint.textContent='Откройте папку, чтобы проверить файлы и изменить название. Одинаковые пути объединятся в одну папку.'
+  tree.append(hint)
+  let offset=0
+  const more=document.createElement('button')
+  tree.append(more)
+  function page(){
+    for(const [folder,rows] of groups.slice(offset,offset+30)){
+      const details=document.createElement('details')
+      const summary=document.createElement('summary')
+      summary.textContent=folder+'  ·  '+rows.length
+      details.append(summary)
+      tree.insertBefore(details,more)
+      details.ontoggle=()=>{
+        if(!details.open||details.childElementCount>1)return
+        const label=document.createElement('label')
+        label.textContent='Имя папки'
+        const field=document.createElement('input')
+        const initial=folder.split('/').pop()
+        field.value=initial
+        field.disabled=s.phase!=='ready'
+        field.oninput=()=>{
+          if(field.value===initial)edits.delete(folder)
+          else edits.set(folder,field.value)
+          $('#applyNames').hidden=!edits.size
+          $('#copy').hidden=edits.size>0||s.phase!=='ready'
+        }
+        label.append(field)
+        details.append(label)
+        let start=0
+        const next=document.createElement('button')
+        details.append(next)
+        function showFiles(){
+          for(const [source,name,reason] of rows.slice(start,start+24)){
+            const row=document.createElement('div')
+            const x=files.get(source)
+            if(x&&!x.video){
+              const image=new Image()
+              image.loading='lazy'
+              image.src='thumb/'+x.id
+              image.onerror=()=>image.remove()
+              row.append(image)
+            }
+            const text=document.createElement('span')
+            text.textContent=source+' → '+name+' · '+reason
+            row.append(text)
+            details.insertBefore(row,next)
+          }
+          start+=24
+          next.hidden=start>=rows.length
+          next.textContent='Ещё файлы'
+        }
+        next.onclick=showFiles
+        showFiles()
+      }
+    }
+    offset+=30
+    more.hidden=offset>=groups.length
+    more.textContent='Ещё папки'
+  }
+  more.onclick=page
+  page()
+}
+$('#sort').onclick=()=>syncTransfer('sort')
+$('#applyNames').onclick=()=>syncTransfer('rename')
+
+async function syncTransfer(command=''){
+  clearTimeout(timer)
+  const request=++sequence
+  for(const id of ['#choose','#copy','#stop','#sort','#applyNames'])$(id).disabled=true
+  try{
+    const response=await fetch('transfer'+(command?'/'+command:''),command?
+      {method:'POST',headers:{'X-Plan':planToken},
+       body:command==='rename'?JSON.stringify(Object.fromEntries(edits)):undefined}:{})
+    if(!response.ok)throw Error()
+    const s=await response.json()
+    if(request!==sequence)return
+    planToken=s.token||''
+    const busy=['planning','copying'].includes(s.phase)
+    const lines=['Откуда · '+s.source]
+    if(s.sorted!=null)lines.unshift(s.themes?'По смыслу':s.sorted?'По годам и событиям':'Исходная структура')
+    if(s.destination)lines.push('Куда · '+s.destination)
+    if(s.count!=null){
+      lines.push('', 'Копировать · '+s.count+'   /   Дубликаты · '+s.duplicates,
+        'Нужно '+bytes(s.required)+'   /   Свободно при проверке '+bytes(s.free))
+      if(s.phase==='ready')lines.push('', 'Примеры новых файлов',...s.samples)
+      if(s.checked!=null)lines.push('Скопировано и проверено · '+s.copied+'   /   Совпадений проверено · '+(s.checked-s.copied))
+    }
+    $('#summary').textContent=lines.join('\n')
+    $('#notice').textContent=s.message||''
+    $('#notice').style.color=s.phase==='error'?'var(--accent)':''
+    $('#copy').hidden=s.phase!=='ready'
+    $('#choose').hidden=busy
+    $('#sort').hidden=busy
+    showPlan(s)
+    $('#stop').hidden=!busy||!s.destination
+    const bar=$('#transfer progress')
+    bar.hidden=!busy
+    if(s.phase==='copying'){bar.max=s.count+s.duplicates;bar.value=s.checked}
+    else bar.removeAttribute('value')
+    if(busy&&transferDialog.open)timer=setTimeout(()=>syncTransfer(),750)
+  }catch{
+    $('#copy').hidden=true
+    $('#notice').textContent=command==='rename'?'Проверьте имена папок. Уберите недопустимые символы и разделители пути.':'Не удалось обновить состояние. Откройте окно заново и проверьте результат.'
+  }finally{
+    if(request===sequence)for(const id of ['#choose','#copy','#stop','#sort','#applyNames'])$(id).disabled=false
+  }
+}
+$('#openTransfer').onclick=()=>{transferDialog.showModal();syncTransfer()}
+$('#hideTransfer').onclick=()=>transferDialog.close()
+transferDialog.onclose=()=>clearTimeout(timer)
+$('#choose').onclick=()=>syncTransfer('choose')
+$('#copy').onclick=()=>syncTransfer('copy')
+$('#stop').onclick=()=>syncTransfer('cancel')
+</script><script src="cleanup.js"></script><script src="smart.js"></script></html>

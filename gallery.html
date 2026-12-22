@@ -1,0 +1,108 @@
+<!doctype html>
+<html lang="ru"><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Photo Passport</title>
+<style>
+*{box-sizing:border-box}body{--bg:#fcfaf7;--side:#f4efea;--ink:#32292c;--muted:#76686a;--rose:#efd4dc;--accent:#953d5e;margin:0;background:var(--bg);color:var(--ink);font:15px system-ui,sans-serif}
+body.dark{--bg:#211e22;--side:#2e292e;--ink:#fff9f4;--muted:#c4b7bc;--rose:#60394b;--accent:#f6b8cd}
+button,input{font:inherit;color:inherit;border:0;background:none;border-radius:10px;padding:12px;cursor:pointer}
+button:hover,.active{background:var(--rose)}
+aside{position:fixed;inset:0 auto 0 0;width:235px;padding:38px 20px;background:var(--side);display:flex;flex-direction:column;gap:5px}
+aside button{text-align:left}aside span{font-size:21px;display:inline-block;width:34px;vertical-align:middle}
+.brand,h1{font:normal 28px Georgia,serif;letter-spacing:-1px}.brand{margin:0 8px 50px}.brand i{color:var(--accent)}
+small{font-size:11px;letter-spacing:2px;color:var(--muted);margin:8px;text-transform:uppercase}
+main{margin-left:235px;padding:38px 4vw}header,footer{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+h1{font-size:44px;margin:0}input{background:var(--side);cursor:text;width:min(330px,100%);padding:14px 20px}
+#status,footer,figcaption{color:var(--muted)}#status{margin:12px 0 30px}
+#grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(190px,100%),1fr));gap:22px 12px}
+figure{margin:0;position:relative;min-width:0}.tile{padding:0;display:grid;place-items:center;background:var(--side);width:100%;aspect-ratio:1;overflow:hidden}
+img{width:100%;height:100%;object-fit:cover;min-height:0}
+.star{position:absolute;top:8px;right:8px;background:#23192699;color:white;font-size:23px;border-radius:50%;width:37px;height:37px;padding:0}
+.star:hover,.star.on{color:#932343;background:#ffdfeb}
+figcaption{font-size:13px;white-space:nowrap;text-overflow:ellipsis;overflow:hidden;margin-top:7px}
+footer{margin-top:28px}button:disabled{opacity:.35;cursor:default}
+dialog{background:var(--bg);color:var(--ink);border:none;border-radius:15px;max-width:92vw;overflow-wrap:anywhere;text-align:center}
+dialog::backdrop{background:#131017cc}dialog img{display:block;max-height:72vh;max-width:85vw;object-fit:contain}
+@media(max-width:780px){aside{position:static;flex-direction:row;width:auto;flex-wrap:wrap;padding:12px}.brand{width:100%;margin:5px}aside small{display:none}aside button{padding:6px}main{margin:0;padding:20px}h1{font-size:32px}#grid{grid-template-columns:1fr 1fr}}
+</style>
+<aside>
+<div class="brand">Photo <i>Passport</i></div>
+<small>Фототека</small>
+<button class="active" data-view="all"><span>▦</span>Все файлы</button>
+<button data-view="photo"><span>▧</span>Фотографии</button>
+<button data-view="video"><span>▷</span>Видео</button>
+<button data-view="fav"><span>♡</span>Избранное</button>
+<button data-view="unknown"><span>◷</span>Без даты</button>
+<button id="theme" style="margin-top:auto"><span>◐</span>Сменить тему</button>
+</aside>
+<main>
+<header><h1>Все файлы</h1><input type="search" placeholder="Поиск по имени или папке" aria-label="Поиск"></header>
+<p id="status" aria-live="polite">Открываем каталог…</p>
+<div id="grid"></div>
+<footer><button id="prev">← Назад</button><div id="page"></div><button id="next">Далее →</button></footer>
+</main>
+<dialog><div id="picture"></div><p></p><button onclick="this.closest('dialog').close()">Закрыть</button></dialog>
+<script>
+const $=s=>document.querySelector(s), grid=$('#grid'), dlg=$('dialog')
+let items=[], view='all', page=0
+const size=48
+const filters={all:x=>true, photo:x=>!x.video,video:x=>x.video,fav:x=>x.fav,unknown:x=>!x.date}
+function preview(node,x,large=false){
+  if(x.video){node.textContent='▷  Видео · '+x.name.split('.').pop().toUpperCase(); return}
+  const img=new Image()
+  img.alt=x.name.split('/').pop()
+  img.loading=large?'eager':'lazy'
+  img.onerror=()=>{if(node.contains(img))node.textContent='Нет превью'}
+  img.src=(large?'large/':'thumb/')+x.id
+  node.replaceChildren(img)
+}
+function render(){
+  const query=$('input').value.trim().toLowerCase()
+  const list=items.filter(x=>filters[view](x)&&x.name.toLowerCase().includes(query))
+  const pages=Math.ceil(list.length/size)
+  page=Math.max(0,Math.min(page,pages-1))
+  $('#status').textContent=list.length?'Файлов: '+list.length+'  ·  Сначала новые':'Здесь пока нет файлов'
+  $('#prev').disabled=!page
+  $('#next').disabled=page+1>=pages
+  $('#page').textContent=pages?page+1+' / '+pages:''
+  grid.replaceChildren()
+  for(const x of list.slice(page*size,(page+1)*size)){
+    const card=document.createElement('figure')
+    card.innerHTML='<button class="tile"></button><button class="star" aria-label="Избранное"></button><figcaption></figcaption>'
+    const [tile,star,label]=card.children
+    preview(tile,x)
+    label.textContent=x.name.split('/').pop()
+    tile.title=x.name
+    tile.onclick=()=>{
+      preview($('#picture'),x,true)
+      $('dialog p').textContent=x.name+' · '+(x.date?x.date.slice(0,10).split('-').reverse().join('.'):'Без даты')
+      dlg.showModal()
+    }
+    star.classList.toggle('on',x.fav)
+    star.textContent=x.fav?'♥':'♡'
+    star.setAttribute('aria-pressed',x.fav)
+    star.onclick=async()=>{
+      star.disabled=true
+      try{
+        const res=await fetch('favorite/'+x.id,{method:'POST'})
+        if(!res.ok)throw Error()
+        x.fav=await res.json()
+        render()
+      }catch{star.disabled=false;$('#status').textContent='Не удалось сохранить отметку'}
+    }
+    grid.append(card)
+  }
+}
+for(const b of document.querySelectorAll('[data-view]'))b.onclick=()=>{
+  $('.active').classList.remove('active')
+  b.classList.add('active')
+  view=b.dataset.view
+  $('h1').textContent=b.lastChild.textContent
+  page=0;render()
+}
+$('#theme').onclick=()=>document.body.classList.toggle('dark')
+$('input').oninput=()=>{page=0;render()}
+$('#prev').onclick=()=>{page--;render();scrollTo(0,0)}
+$('#next').onclick=()=>{page++;render();scrollTo(0,0)}
+fetch('items').then(r=>r.json()).then(data=>{items=data;render()}).catch(()=>$('#status').textContent='Не удалось открыть каталог')
+</script></html>

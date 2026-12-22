@@ -1,0 +1,205 @@
+"""Local read-only gallery. Only the catalog is writable."""
+import argparse
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from io import BytesIO
+import json
+import os
+from pathlib import Path
+import secrets
+import sqlite3
+import threading
+import webbrowser
+
+from PIL import Image, ImageOps
+
+try:
+    import pillow_heif
+    pillow_heif.register_heif_opener()
+except ImportError:
+    pass
+
+VIDEO = {'.mov', '.mp4', '.m4v', '.avi', '.mkv'}
+MEDIA = VIDEO | {'.jpg', '.jpeg', '.png', '.heic', '.heif', '.webp', '.tif', '.tiff'}
+LIMIT = threading.Semaphore(2)
+
+
+def inspect(path):
+    try:
+        stat = path.stat()
+    except OSError:
+        return None
+    stamp = (stat.st_mtime_ns, stat.st_size)
+    taken = None
+    video = path.suffix.lower() in VIDEO
+    if not video:
+        try:
+            with Image.open(path) as im:
+                exif = im.getexif()
+                value = exif.get(36867) or exif.get_ifd(34665).get(36867)
+                if value:
+                    taken = datetime.strptime(value, '%Y:%m:%d %H:%M:%S').isoformat()
+        except Exception:
+            # Keep unreadable files visible, without guessing their capture date.
+            pass
+    return (*stamp, taken, video)
+
+
+def scan(root, db):
+    db.execute('''CREATE TABLE IF NOT EXISTS media(
+        id INTEGER PRIMARY KEY, root TEXT, name TEXT, modified INTEGER,
+        size INTEGER, taken TEXT, video INTEGER, fav INTEGER DEFAULT 0,
+        UNIQUE(root, name))''')
+    old = {name: (mtime, size) for name, mtime, size in db.execute(
+        'SELECT name, modified, size FROM media WHERE root=?', (str(root),))}
+    found, changed = set(), []
+
+    def warn(err):
+        print('Пропущено:', err)
+
+    for folder, dirs, files in os.walk(root, onerror=warn):
+        base = Path(folder)
+        dirs[:] = [d for d in dirs if not d.startswith('.') and
+                   not (base/d).is_symlink() and not (base/d).is_junction()]
+        for file in files:
+            path = base/file
+            if file.startswith('.') or path.suffix.lower() not in MEDIA or path.is_symlink():
+                continue
+            name = str(path.relative_to(root))
+            found.add(name)
+            try:
+                s = path.stat()
+                if old.get(name) != (s.st_mtime_ns, s.st_size):
+                    changed.append(path)
+            except OSError as err:
+                warn(err)
+    print(f'Найдено: {len(found)}. Проверяем файлы: {len(changed)}', flush=True)
+    with ThreadPoolExecutor(3) as workers, db:
+        for i, (path, data) in enumerate(zip(changed, workers.map(inspect, changed)), 1):
+            if data:
+                db.execute('''INSERT INTO media(root,name,modified,size,taken,video)
+                    VALUES (?,?,?,?,?,?) ON CONFLICT(root,name) DO UPDATE SET
+                    modified=excluded.modified,size=excluded.size,
+                    taken=excluded.taken,video=excluded.video''',
+                           (str(root), str(path.relative_to(root)), *data))
+            if i % 500 == 0:
+                print(i, '/', len(changed), flush=True)
+                db.commit()
+    rows = db.execute('''SELECT id,name,taken,video,fav FROM media
+        WHERE root=? ORDER BY taken DESC,name''', (str(root),))
+    return {key: dict(id=key, name=Path(name).as_posix(), date=date,
+                      video=bool(video), fav=bool(fav))
+            for key, name, date, video, fav in rows if name in found}
+
+
+def preview(root, name, edge):
+    path = (root/name).resolve(strict=True)
+    if not path.is_relative_to(root):
+        raise ValueError()
+    with LIMIT, Image.open(path) as im:
+        im.draft('RGB', (edge, edge))
+        im.thumbnail((edge, edge))
+        out = BytesIO()
+        ImageOps.exif_transpose(im).convert('RGB').save(out, 'JPEG', quality=86, exif=b'')
+        return out.getvalue()
+
+
+def server(root, catalog, items):
+    prefix = '/' + secrets.token_urlsafe(32) + '/'
+    lock = threading.Lock()
+
+    class Handler(BaseHTTPRequestHandler):
+        def log_message(self, *args):
+            pass
+
+        def reply(self, data, mime='application/json'):
+            self.send_response(200)
+            self.send_header('Content-Type', mime)
+            self.send_header('Cache-Control', 'no-store')
+            self.send_header('Referrer-Policy', 'no-referrer')
+            self.send_header('Content-Security-Policy',
+                             "default-src 'self'; style-src 'self' 'unsafe-inline'; "
+                             "script-src 'self' 'unsafe-inline'; frame-ancestors 'none'")
+            self.send_header('Content-Length', str(len(data)))
+            self.end_headers()
+            self.wfile.write(data)
+
+        def route(self):
+            if self.headers.get('Host') != self.server.host or not self.path.startswith(prefix):
+                return ''
+            return self.path[len(prefix):] or 'home'
+
+        def do_GET(self):
+            route = self.route()
+            if route == 'home':
+                return self.reply(Path(__file__).with_name('gallery.html').read_bytes(),
+                                  'text/html; charset=utf-8')
+            if route == 'items':
+                with lock:
+                    data = json.dumps(list(items.values()), ensure_ascii=False).encode()
+                return self.reply(data)
+            kind, _, key = route.partition('/')
+            if kind in ('thumb', 'large') and key.isdecimal() and int(key) in items:
+                try:
+                    data = preview(root, items[int(key)]['name'], 480 if kind == 'thumb' else 1800)
+                except Exception:
+                    return self.send_error(404)
+                return self.reply(data, 'image/jpeg')
+            self.send_error(404)
+
+        def do_POST(self):
+            kind, _, key = self.route().partition('/')
+            if (self.headers.get('Origin') != 'http://' + self.server.host or
+                    kind != 'favorite' or not key.isdecimal() or int(key) not in items):
+                return self.send_error(403)
+            with lock:
+                row = items[int(key)]
+                db = sqlite3.connect(catalog)
+                try:
+                    with db:
+                        db.execute('UPDATE media SET fav=? WHERE id=?', (not row['fav'], row['id']))
+                    row['fav'] = not row['fav']
+                    data = json.dumps(row['fav']).encode()
+                finally:
+                    db.close()
+            self.reply(data)
+
+    http = ThreadingHTTPServer(('127.0.0.1', 0), Handler)
+    http.host = '127.0.0.1:' + str(http.server_port)
+    http.url = 'http://' + http.host + prefix
+    return http
+
+
+def main():
+    parser = argparse.ArgumentParser()
+    parser.add_argument('folder', nargs='?')
+    folder = parser.parse_args().folder
+    if not folder:
+        import tkinter as tk
+        from tkinter.filedialog import askdirectory
+        window = tk.Tk()
+        window.withdraw()
+        folder = askdirectory(title='Photo Passport · Выберите папку с фото', mustexist=True)
+        window.destroy()
+        if not folder:
+            return
+    root = Path(folder).expanduser().resolve()
+    catalog = (Path.home()/'.photo-passport'/'catalog.sqlite3').resolve()
+    if not root.is_dir() or catalog.is_relative_to(root):
+        raise SystemExit('Выберите отдельную папку с фотографиями вне каталога приложения.')
+    catalog.parent.mkdir(exist_ok=True)
+    db = sqlite3.connect(catalog)
+    items = scan(root, db)
+    db.close()
+    with server(root, catalog, items) as http:
+        print('Для остановки нажмите Ctrl+C\n', http.url, flush=True)
+        webbrowser.open(http.url)
+        try:
+            http.serve_forever()
+        except KeyboardInterrupt:
+            pass
+
+
+if __name__ == '__main__':
+    main()

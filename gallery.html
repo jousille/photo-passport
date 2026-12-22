@@ -135,6 +135,12 @@ aside{overflow:auto}
 .batchPick{position:absolute;left:8px;top:8px;border-radius:50%;background:var(--bg);padding:0;width:34px;height:34px;border:2px solid var(--accent)}
 .batchPick[aria-pressed=true]{background:var(--accent);color:var(--bg)}
 @media(max-width:830px){#workspace{grid-template-columns:1fr;gap:10px}#stage{height:32vh}#studio fieldset{max-height:37vh}#studio{padding:10px}}
+#picture video{display:block;width:100%;max-height:54vh;background:#17151a;border-radius:12px}
+#clipForm,#projectTools{margin:8px 0;padding:10px;background:var(--side);border-radius:12px}
+#clipForm select,#projectTools select,#clipForm textarea,#clipForm input{background:var(--bg);color:var(--ink);font:inherit;border:0;border-radius:8px;padding:9px;margin:4px;max-width:96%}
+#clipForm textarea{width:96%;display:block;margin:8px auto}
+#clipForm button[type=submit]{background:var(--rose)}
+#shapeInfo,#savedClip{font-size:13px;color:var(--muted)}
 </style>
 <aside>
 <div class="brand">Photo <i>Passport</i></div>
@@ -147,6 +153,7 @@ aside{overflow:auto}
 <button data-view="travel"><span>⌖</span>Карта поездок</button>
 <button data-view="memories"><span>✧</span>Воспоминания</button>
 <button data-view="photo"><span>▧</span>Фотографии</button>
+<button data-view="content"><span>◧</span>Контент</button>
 <button data-view="video"><span>▷</span>Видео</button>
 <button data-view="fav"><span>♡</span>Избранное</button>
 <button data-view="unknown"><span>?</span>Без даты</button>
@@ -159,6 +166,13 @@ aside{overflow:auto}
 <main>
 <header><h1>Все файлы</h1><input type="search" placeholder="Поиск по имени или папке" aria-label="Поиск"></header>
 <section><div id="years"></div><button id="back" hidden>← К подборкам</button></section>
+<div id="projectTools" hidden>
+<select id="filterProject" aria-label="Выбор проекта"></select>
+<select id="filterKind" aria-label="Выбор типа"><option value="">Все материалы</option></select>
+<select id="filterStage" aria-label="Выбор статуса"><option value="">Все статусы</option></select>
+<select id="filterShape" aria-label="Ориентация"><option value="">Все форматы</option><option>Вертикальное</option><option>Горизонтальное</option><option>Квадрат</option></select>
+<button id="inspectClips">Определить формат видео</button><span id="shapeInfo"></span>
+<div>Откройте фото или видео, чтобы указать проект, статус и заметки. Для фильтра по ориентации определите формат видео.</div></div>
 <p id="status" aria-live="polite">Открываем каталог…</p>
 <div id="albumInfo"></div><div id="mapPanel" hidden>
 <div id="mapFrame"><img id="earth" src="earth.svg" alt="Карта мира" draggable="false"><div id="pins"></div></div>
@@ -170,7 +184,14 @@ aside{overflow:auto}
 </div><div id="grid"></div>
 <footer><button id="prev">← Назад</button><div id="page"></div><button id="next">Далее →</button></footer>
 </main>
-<dialog><div id="picture"></div><p></p><button id="earlier">←</button><button id="pick">♡</button><button id="editOne">Редактировать</button><button id="later">→</button>
+<dialog><div id="picture"></div><p></p><form id="clipForm" hidden>
+<input id="clip-project" maxlength="80" list="projects" placeholder="Название проекта" aria-label="Проект"><datalist id="projects"></datalist>
+<select id="clip-kind" aria-label="Роль материала"><option value="">Тип материала</option><option>Исходник</option><option>Фоновое видео</option><option>Обложка</option><option>Готовый ролик</option></select>
+<select id="clip-stage" aria-label="Статус"><option value="">Без статуса</option><option>Для монтажа</option><option>Не опубликовано</option><option>Использовано</option><option>Опубликовано</option></select>
+<textarea id="clip-note" maxlength="1000" placeholder="Заметки, фрагменты и идеи для Reels"></textarea>
+<button id="timeClip" type="button">+ Таймкод</button><button type="submit">Сохранить</button><span id="savedClip" role="status"></span>
+</form>
+<button id="earlier">←</button><button id="pick">♡</button><button id="editOne">Редактировать</button><button id="later">→</button>
 <button onclick="this.closest('dialog').close()">Закрыть</button></dialog>
 <dialog id="transfer">
 <h2>Копия на диск</h2>
@@ -266,6 +287,7 @@ function human(stamp){
   return d?[d,m,y].join('.'):months[Number(m)-1]+' '+y
 }
 function preview(node,x,large=false){
+  if(x?.video&&large)return clipPreview(node,x)
   if(!x||x.video){node.textContent='▷  Видео';return}
   const img=new Image()
   img.alt=x.file
@@ -280,7 +302,7 @@ async function favorite(x,button){
     const res=await fetch('favorite/'+x.id,{method:'POST'})
     if(!res.ok)throw Error()
     x.fav=await res.json()
-    if(dlg.open)show(selected)
+    if(dlg.open)$('#pick').textContent=x.fav?'♥ В избранном':'♡ В избранное'
     else render()
   }catch{alert('Не удалось сохранить отметку')}
   finally{button.disabled=false}
@@ -289,6 +311,7 @@ function show(index){
   const x=current[index]
   if(!x)return
   selected=index
+  showProject(x)
   $('#editOne').hidden=x.video
   preview($('#picture'),x,true)
   $('dialog p').textContent=x.name+' · '+human(x.stamp)+(x.date?' · EXIF':x.stamp?' · по папке':'')
@@ -301,16 +324,18 @@ $('#earlier').onclick=()=>show(selected-1)
 $('#later').onclick=()=>show(selected+1)
 $('#pick').onclick=()=>favorite(current[selected],$('#pick'))
 dlg.onkeydown=e=>{
+  if(e.target.closest('video,form'))return
   if(e.key==='ArrowLeft')show(selected-1)
   if(e.key==='ArrowRight')show(selected+1)
 }
-dlg.onclose=()=>{page=Math.floor(selected/size);render()}
+dlg.onclose=()=>{$('#picture').replaceChildren();page=Math.floor(selected/size);render()}
 function fileCard(x,index){
   const card=document.createElement('figure')
   card.innerHTML='<button class="tile"></button><button class="star" aria-label="Избранное"></button><figcaption></figcaption>'
   const [tile,star,label]=card.children
   preview(tile,x)
-  label.textContent=x.file
+  label.textContent=view==='content'?[x.content?.project,x.content?.stage,x.file].filter(Boolean).join(' · '):x.file
+  if(view==='content'&&x.details)tile.textContent='▷ '+x.details
   tile.title=x.name
   tile.onclick=()=>show(index)
   star.classList.toggle('on',x.fav)
@@ -340,12 +365,13 @@ function render(){
   const album=['portraits','places','travel','memories'].includes(view)
   const grouped=album||view==='time'||view==='events'
   albumHelp()
+  projectControls()
   $('input').placeholder=album?(view==='memories'?'Год или «В этот день»':view==='portraits'?'Имя человека':'Город или страна'):'Поиск по имени или папке'
   const groups=grouped&&!opened
   $('#back').hidden=!opened
   const years=$('#years')
   years.replaceChildren()
-  const rows=album?(opened?.files||[]):(opened?opened.files:items).filter(x=>(grouped||filters[view](x))&&x.search.includes(query))
+  const rows=view==='content'?items.filter(x=>projectMatch(x)&&projectInfo(x).includes(query)):album?(opened?.files||[]):(opened?opened.files:items).filter(x=>(grouped||filters[view](x))&&x.search.includes(query))
   let list=rows
   $('#mapPanel').hidden=!(groups&&view==='travel')
   if(view==='memories'&&opened?.all)memoryToggle()
@@ -394,7 +420,7 @@ $('#theme').onclick=()=>document.body.classList.toggle('dark')
 $('input').oninput=()=>{page=0;opened=null;if(view==='travel')resetMap();render()}
 $('#prev').onclick=()=>{page--;render();scrollTo(0,0)}
 $('#next').onclick=()=>{page++;render();scrollTo(0,0)}
-</script><script src="travel.js"></script><script src="editor.js"></script><script>
+</script><script src="clips.js"></script><script src="travel.js"></script><script src="editor.js"></script><script>
 fetch('items').then(r=>r.json()).then(data=>{
   items=data.map(describe).sort((a,b)=>(b.date||b.stamp).localeCompare(a.date||a.stamp))
   render()

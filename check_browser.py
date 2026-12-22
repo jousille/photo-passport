@@ -200,3 +200,43 @@ with TemporaryDirectory() as tmp, sync_playwright() as playwright:
             browser.close()
         finally:
             http.shutdown()
+
+
+    # A one-second solid-colour WebM fixture, generated with ffmpeg.
+    from base64 import b64decode
+    video_folder=root.parent/'clips'
+    video_folder.mkdir()
+    (video_folder/'clip.webm').write_bytes(b64decode('GkXfo59ChoEBQveBAULygQRC84EIQoKEd2VibUKHgQJChYECGFOAZwEAAAAAAAJ7EU2bdLpNu4tTq4QVSalmU6yBoU27i1OrhBZUrmtTrIHWTbuMU6uEElTDZ1OsggEjTbuMU6uEHFO7a1OsggJl7AEAAAAAAABZAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAVSalmsCrXsYMPQkBNgIxMYXZmNjEuNy4xMDNXQYxMYXZmNjEuNy4xMDNEiYhAj0AAAAAAABZUrmvIrgEAAAAAAAA/14EBc8WIk3AfPhMnKYacgQAitZyDdW5kiIEAhoVWX1ZQOIOBASPjg4QL68IA4JCwgVq6gaCagQJVsIRVuYEBElTDZ/tzc59jwIBnyJlFo4dFTkNPREVSRIeMTGF2ZjYxLjcuMTAzc3PWY8CLY8WIk3AfPhMnKYZnyKFFo4dFTkNPREVSRIeUTGF2YzYxLjE5LjEwMSBsaWJ2cHhnyKFFo4hEVVJBVElPTkSHkzAwOjAwOjAxLjAwMDAwMDAwMAAfQ7Z1QLzngQCjz4EAAIBwBQCdASpaAKAAAEcIhYWIhYSIAgICdPJA6CxqqTXcQ6qk13EOqpNdxDqqTXcQ6qk13EOmAP7+1iRyzOFey//uDj/+4OP/7g4/dMCjmIEAyAARAgAFEKwAGAAYWC/0AAiFa2AAAKOYgQGQABECAAUQrAAYABhYL/QACIVrYAAAo5iBAlgAEQIABRCsABgAGFgv9AAIhWtgAACjmIEDIAARAgAFEKwAGAAYWC/0AAiFa2AAABxTu2uRu4+zgQC3iveBAfGCAaPwgQM='))
+    db=sqlite3.connect(catalog)
+    videos=scan(video_folder,db)
+    db.close()
+    with server(video_folder,catalog,videos) as http:
+        Thread(target=http.serve_forever, daemon=True).start()
+        try:
+            browser=playwright.chromium.launch()
+            page=browser.new_page()
+            page.goto(http.url)
+            expect(page.locator('#grid figure')).to_have_count(1)
+            page.click('[data-view="content"]')
+            page.click('#inspectClips')
+            expect(page.locator('#shapeInfo')).to_contain_text('1 из 1')
+            page.select_option('#filterShape',label='Вертикальное')
+            page.click('#grid .tile')
+            page.locator('#picture video').evaluate('(v)=>v.play()')
+            page.click('#timeClip')
+            page.fill('#clip-project','INAMORA')
+            page.select_option('#clip-stage',label='Для монтажа')
+            page.click('#clipForm button[type=submit]')
+            expect(page.locator('#savedClip')).to_have_text('Сохранено')
+            with page.expect_download() as frame:
+                page.get_by_text('Сохранить кадр JPEG').click()
+            with Image.open(frame.value.path()) as im:
+                assert im.size==(90,160)
+            page.reload()
+            expect(page.locator('#grid figure')).to_have_count(1)
+            page.click('[data-view="content"]')
+            page.select_option('#filterProject',label='INAMORA')
+            expect(page.locator('#grid figcaption')).to_contain_text('Для монтажа')
+            browser.close()
+        finally:
+            http.shutdown()

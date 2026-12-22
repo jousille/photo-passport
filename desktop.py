@@ -45,7 +45,7 @@ def smoke():
         http, _, _, count = open_gallery(root,base/'test.db',lambda: '')
         try:
             assert count==1
-            for route in ('','items','thumb/1','earth.svg','editor.js','archive.js','albums.js',
+            for route in ('','items','clips.js','thumb/1','earth.svg','editor.js','archive.js','albums.js',
                           'memories.js','travel.js','smart.js','cleanup.js'):
                 with urlopen(http.url+route,timeout=10) as response:
                     assert response.read()

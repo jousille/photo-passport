@@ -16,6 +16,7 @@ import webbrowser
 from PIL import Image, ImageOps
 from transfer import Transfer
 from editor import Editor
+from clips import stream, load_projects, save_project
 from cleanup import Cleanup
 from smart import Smart
 from places import coordinates, gazetteer, mapped_place
@@ -26,7 +27,7 @@ try:
 except ImportError:
     pass
 
-VIDEO = {'.mov', '.mp4', '.m4v', '.avi', '.mkv'}
+VIDEO = {'.webm', '.mov', '.mp4', '.m4v', '.avi', '.mkv'}
 MEDIA = VIDEO | {'.jpg', '.jpeg', '.png', '.heic', '.heif', '.webp', '.tif', '.tiff'}
 LIMIT = threading.Semaphore(2)
 
@@ -113,11 +114,11 @@ def scan(root, db):
             if i % 500 == 0:
                 report(i, '/', len(changed), flush=True)
                 db.commit()
-    rows = db.execute('''SELECT id,name,taken,video,fav,place FROM media
+    rows = db.execute('''SELECT id,name,taken,video,fav,place,size FROM media
         WHERE root=? ORDER BY taken DESC,name''', (str(root),))
     return {key: dict(id=key, name=Path(name).as_posix(), date=date,
-                      video=bool(video), fav=bool(fav),place=mapped_place(json.loads(place or 'null')))
-            for key, name, date, video, fav, place in rows if name in found}
+                      size=size,video=bool(video), fav=bool(fav),place=mapped_place(json.loads(place or 'null')))
+            for key, name, date, video, fav, place, size in rows if name in found}
 
 
 def preview(root, name, edge):
@@ -137,6 +138,7 @@ def server(root, catalog, items, transfer=None, smart=None, editor=None):
     smart = smart or Smart(root, catalog, items)
     transfer = transfer or Transfer(root, MEDIA, dates={
         row['name']: row['date'] for row in items.values() if row['date']})
+    load_projects(catalog,items)
     cleanup = Cleanup(root)
     prefix = '/' + secrets.token_urlsafe(32) + '/'
     lock = threading.Lock()
@@ -162,6 +164,12 @@ def server(root, catalog, items, transfer=None, smart=None, editor=None):
                 return ''
             return self.path[len(prefix):] or 'home'
 
+        def do_HEAD(self):
+            kind,_,key=self.route().partition('/')
+            if kind=='clip' and key.isdecimal():
+                return stream(self,root,items.get(int(key)),True)
+            self.send_error(404)
+
         def do_GET(self):
             route = self.route()
             if route == 'home':
@@ -171,7 +179,7 @@ def server(root, catalog, items, transfer=None, smart=None, editor=None):
                 return self.reply(page,'text/html; charset=utf-8')
             if route == 'earth.svg':
                 return self.reply(Path(__file__).with_name(route).read_bytes(), 'image/svg+xml')
-            if route in ('editor.js','archive.js','albums.js','memories.js','travel.js'):
+            if route in ('clips.js','editor.js','archive.js','albums.js','memories.js','travel.js'):
                 return self.reply(Path(__file__).with_name(route).read_bytes(),
                                   'text/javascript; charset=utf-8')
             if route == 'smart.js':
@@ -191,6 +199,8 @@ def server(root, catalog, items, transfer=None, smart=None, editor=None):
                     data = json.dumps(list(items.values()), ensure_ascii=False).encode()
                 return self.reply(data)
             kind, _, key = route.partition('/')
+            if kind=='clip' and key.isdecimal():
+                return stream(self,root,items.get(int(key)))
             if kind=='source' and key.isdecimal():
                 try:
                     with LIMIT:
@@ -208,6 +218,16 @@ def server(root, catalog, items, transfer=None, smart=None, editor=None):
 
         def do_POST(self):
             kind, _, key = self.route().partition('/')
+            if kind=='content' and self.headers.get('Origin')=='http://'+self.server.host:
+                try:
+                    length=int(self.headers.get('Content-Length',0))
+                    if not 0<length<=16384:
+                        raise ValueError()
+                    with lock:
+                        saved=save_project(catalog,items,int(key),json.loads(self.rfile.read(length)))
+                    return self.reply(json.dumps(saved).encode())
+                except (ValueError,KeyError):
+                    return self.send_error(400)
             if kind == 'editor' and self.headers.get('Origin') == 'http://' + self.server.host:
                 try:
                     length = int(self.headers.get('Content-Length',0))

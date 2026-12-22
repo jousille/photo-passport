@@ -17,7 +17,7 @@ from PIL import Image, ImageOps
 from transfer import Transfer
 from cleanup import Cleanup
 from smart import Smart
-from places import coordinates, gazetteer
+from places import coordinates, gazetteer, mapped_place
 
 try:
     import pillow_heif
@@ -115,7 +115,7 @@ def scan(root, db):
     rows = db.execute('''SELECT id,name,taken,video,fav,place FROM media
         WHERE root=? ORDER BY taken DESC,name''', (str(root),))
     return {key: dict(id=key, name=Path(name).as_posix(), date=date,
-                      video=bool(video), fav=bool(fav),place=json.loads(place or 'null'))
+                      video=bool(video), fav=bool(fav),place=mapped_place(json.loads(place or 'null')))
             for key, name, date, video, fav, place in rows if name in found}
 
 
@@ -165,7 +165,9 @@ def server(root, catalog, items, transfer=None, smart=None):
             if route == 'home':
                 return self.reply(Path(__file__).with_name('gallery.html').read_bytes(),
                                   'text/html; charset=utf-8')
-            if route in ('archive.js','albums.js'):
+            if route == 'earth.svg':
+                return self.reply(Path(__file__).with_name(route).read_bytes(), 'image/svg+xml')
+            if route in ('archive.js','albums.js','memories.js','travel.js'):
                 return self.reply(Path(__file__).with_name(route).read_bytes(),
                                   'text/javascript; charset=utf-8')
             if route == 'smart.js':

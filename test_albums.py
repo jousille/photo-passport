@@ -64,10 +64,11 @@ class TestAlbums(TestCase):
         before=pic.read_bytes()
         db=sqlite3.connect(self.db)
         try:
-            with patch('passport.gazetteer',return_value=cities) as mocked:
+            with patch('places.gazetteer',return_value=cities), patch('passport.gazetteer',return_value=cities) as mocked:
                 for _ in range(2):
                     row=next(iter(scan(self.root,db).values()))
                     self.assertEqual(row['place']['title'],'Almaty')
+                    self.assertEqual(row['place']['center'],[43.25,76.95])
                 mocked.assert_called_once()
             self.assertEqual(pic.read_bytes(),before)
             Image.new('RGB',(80,90)).save(pic)

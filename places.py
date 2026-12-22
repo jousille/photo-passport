@@ -40,8 +40,10 @@ def cell(point):
 class Cities:
     def __init__(self, cities):
         self.cells = defaultdict(list)
+        self.centers = {}
         for code,row in cities.items():
             point = xyz(row['latitude'],row['longitude'])
+            self.centers[str(code)] = [row['latitude'],row['longitude']]
             aliases = [name for name in row.get('alternatenames',[]) if re.search('[А-Яа-яЁё]',name)]
             self.cells[cell(point)].append((point,str(code),row['name'],row['countrycode'],aliases))
 
@@ -64,3 +66,17 @@ class Cities:
 def gazetteer():
     from geonamescache import GeonamesCache
     return Cities(GeonamesCache(min_city_population=5000).get_cities())
+
+
+def mapped_place(place):
+    # Catalogs from older versions already hold the GeoNames ID.
+    if not place:
+        return None
+    if place['country']:
+        center = gazetteer().centers.get(place['key'])
+    else:
+        try:
+            center = [float(v.strip().rstrip('°')) for v in place['key'].split(',')]
+        except ValueError:
+            center = None
+    return dict(place,center=center)

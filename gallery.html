@@ -102,6 +102,16 @@ aside{overflow:auto}
 #faceSample canvas{width:144px;border-radius:50%}
 #faceName{display:block;margin:14px auto}
 #editPerson form button[type=submit]{background:var(--rose)}
+#mapFrame{position:relative;overflow:hidden;aspect-ratio:2/1;border-radius:20px;touch-action:none;background:var(--side);cursor:grab}
+#mapFrame:active{cursor:grabbing}
+#earth{position:absolute;inset:0;pointer-events:none;transform-origin:0 0;opacity:.75;user-select:none}
+.dark #earth{opacity:.45}
+.pin{position:absolute;transform:translate(-50%,-50%);min-width:32px;min-height:32px;border-radius:24px;padding:5px 8px;background:#942c53;color:white;border:2px solid white;box-shadow:0 2px 10px #41222f35;font-size:12px}
+.pin:hover,.pin:focus{background:#60223a;z-index:2}
+#mapTools{display:flex;align-items:center;gap:8px;margin:8px 0 18px;flex-wrap:wrap}
+#mapTools button,#nearby button{background:var(--side);padding:8px 14px}
+#mapTools span{font-size:12px;color:var(--muted)}
+#albumInfo:not(:empty){margin-bottom:16px}
 </style>
 <aside>
 <div class="brand">Photo <i>Passport</i></div>
@@ -111,6 +121,8 @@ aside{overflow:auto}
 <button data-view="events"><span>▤</span>События</button>
 <button data-view="portraits"><span>♙</span>Люди</button>
 <button data-view="places"><span>◎</span>Места</button>
+<button data-view="travel"><span>⌖</span>Карта поездок</button>
+<button data-view="memories"><span>✧</span>Воспоминания</button>
 <button data-view="photo"><span>▧</span>Фотографии</button>
 <button data-view="video"><span>▷</span>Видео</button>
 <button data-view="fav"><span>♡</span>Избранное</button>
@@ -124,7 +136,12 @@ aside{overflow:auto}
 <header><h1>Все файлы</h1><input type="search" placeholder="Поиск по имени или папке" aria-label="Поиск"></header>
 <section><div id="years"></div><button id="back" hidden>← К подборкам</button></section>
 <p id="status" aria-live="polite">Открываем каталог…</p>
-<div id="albumInfo"></div><div id="grid"></div>
+<div id="albumInfo"></div><div id="mapPanel" hidden>
+<div id="mapFrame"><img id="earth" src="earth.svg" alt="Карта мира" draggable="false"><div id="pins"></div></div>
+<div id="nearby"></div>
+<div id="mapTools"><button id="zoomIn" aria-label="Приблизить">+</button><button id="zoomOut" aria-label="Отдалить">−</button><button id="resetMap">Весь мир</button>
+<span>Числа показывают количество фото. Места приблизительные. Natural Earth · GeoNames</span></div>
+</div><div id="grid"></div>
 <footer><button id="prev">← Назад</button><div id="page"></div><button id="next">Далее →</button></footer>
 </main>
 <dialog><div id="picture"></div><p></p><button id="earlier">←</button><button id="pick">♡</button><button id="later">→</button>
@@ -177,7 +194,7 @@ aside{overflow:auto}
 <form><input id="faceName" maxlength="64" placeholder="Имя" aria-label="Имя человека">
 <button type="submit">Сохранить</button><button type="button" id="separateFace">Выделить отдельно</button>
 <button type="button" onclick="this.closest('dialog').close()">Отмена</button></form></dialog>
-<script src="archive.js"></script><script src="albums.js"></script>
+<script src="archive.js"></script><script src="albums.js"></script><script src="memories.js"></script>
 <script>
 const $=s=>document.querySelector(s), grid=$('#grid'), dlg=$('dialog')
 let items=[], view='all', page=0, year='', opened=null, previousPage=0, selected=0, current=[]
@@ -260,17 +277,21 @@ function groupCard(g){
 }
 function render(){
   const query=$('input').value.trim().toLowerCase().replaceAll('_',' ')
-  const album=view==='portraits'||view==='places'
+  const album=['portraits','places','travel','memories'].includes(view)
   const grouped=album||view==='time'||view==='events'
   albumHelp()
-  $('input').placeholder=album?(view==='places'?'Город или страна':'Имя человека'):'Поиск по имени или папке'
+  $('input').placeholder=album?(view==='memories'?'Год или «В этот день»':view==='portraits'?'Имя человека':'Город или страна'):'Поиск по имени или папке'
   const groups=grouped&&!opened
   $('#back').hidden=!opened
   const years=$('#years')
   years.replaceChildren()
   const rows=album?(opened?.files||[]):(opened?opened.files:items).filter(x=>(grouped||filters[view](x))&&x.search.includes(query))
   let list=rows
-  if(groups&&album)list=albumCards(query)
+  $('#mapPanel').hidden=!(groups&&view==='travel')
+  if(view==='memories'&&opened?.all)memoryToggle()
+  if(groups&&view==='memories')list=memoriesView(query)
+  else if(groups&&view==='travel')list=travelGroups(query)
+  else if(groups&&album)list=albumCards(query)
   else if(groups){
     list=collections(rows,view==='events')
     const options=[...new Set(list.map(g=>g.start.slice(0,4)||'?'))]
@@ -291,6 +312,7 @@ function render(){
   const description=groups?'Подборок: '+list.length+' · Файлов: '+list.reduce((n,g)=>n+g.files.length,0):
     (opened&&view==='events'&&opened.key?opened.key+' · ':'')+'Файлов: '+list.length
   $('#status').textContent=list.length?description:'Здесь пока нет файлов'
+  if(view==='travel'&&!list.length)$('#status').textContent=query?'Места не найдены':'Нет фото с доступной геометкой'
   if(view==='portraits'&&albumStatus)$('#status').textContent=albumStatus
   grid.classList.toggle('portraits',view==='portraits'&&groups)
   $('#prev').disabled=!page
@@ -304,13 +326,15 @@ for(const b of document.querySelectorAll('[data-view]'))b.onclick=()=>{
   b.classList.add('active')
   view=b.dataset.view
   opened=null;year='';page=0;$('input').value=''
+  if(view==='travel')resetMap()
   if(view==='portraits')loadPortraits();else render()
 }
 $('#back').onclick=()=>{opened=null;page=previousPage;render()}
 $('#theme').onclick=()=>document.body.classList.toggle('dark')
-$('input').oninput=()=>{page=0;opened=null;render()}
+$('input').oninput=()=>{page=0;opened=null;if(view==='travel')resetMap();render()}
 $('#prev').onclick=()=>{page--;render();scrollTo(0,0)}
 $('#next').onclick=()=>{page++;render();scrollTo(0,0)}
+</script><script src="travel.js"></script><script>
 fetch('items').then(r=>r.json()).then(data=>{
   items=data.map(describe).sort((a,b)=>(b.date||b.stamp).localeCompare(a.date||a.stamp))
   render()

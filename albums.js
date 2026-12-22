@@ -4,10 +4,10 @@ const countries=new Intl.DisplayNames(['ru'],{type:'region'})
 function country(code){
   return code?countries.of(code):'Вне населённых пунктов'
 }
-function placeGroups(){
-  return groupBy(items.filter(x=>!x.video),x=>x.place?.key||'none').map(({key,files})=>{
+function placeGroups(source=items){
+  return groupBy(source.filter(x=>!x.video),x=>x.place?.key||'none').map(({key,files})=>{
     const p=files[0].place
-    return {key,files,cover:files[0],aliases:p?.aliases||[],title:p?.title||'Без геометки',
+    return {key,files,center:p?.center,cover:files[0],aliases:p?.aliases||[],title:p?.title||'Без геометки',
       subtitle:p?country(p.country):'Нет данных GPS'}
   }).sort((a,b)=>Number(a.key==='none')-Number(b.key==='none')||b.files.length-a.files.length)
 }

@@ -26,3 +26,27 @@ test('Distinct paths, missing dates, year-only folders',()=>{
   assert.equal(collections(rows,true).length,3)
   assert.deepEqual(collections(rows,false).map(g=>g.key),['2021',''])
 })
+
+const {memoryGroups,project}=require('./memories.js')
+test('Anniversaries use local calendar days and exclude uncertain dates and videos',()=>{
+  const rows=[file('2020_02_29_Парк/1.jpg'),file('2024_02_29_Сегодня/a.jpg'),
+    file('2020_02_29-03_02_Море/b.jpg'),file('2020_02_Парк/c.jpg'),file('d.jpg'),
+    file('video.mov','2020-02-29T23:58:00',true),file('e.jpg','2016-02-29T00:01:00')]
+  const groups=memoryGroups(rows,new Date(2024,1,29))
+  assert.deepEqual(groups[0].files.map(x=>x.file),['1.jpg','e.jpg'])
+  assert.deepEqual(groups.map(g=>g.key),['today','2024','2020','2016'])
+  assert.equal(memoryGroups(rows,new Date(2025,1,28)).some(g=>g.key==='today'),false)
+})
+test('Year highlights prioritize favorites, distribute months and keep all photos available',()=>{
+  const rows=Array.from({length:24},(_,i)=>({...file('photo'+i+'.jpg','2022-'+String(i%12+1).padStart(2,'0')+'-'+(i<12?'01':'02')),id:i,fav:i===12}))
+  const g=memoryGroups(rows,new Date(2026,11,22))[0]
+  assert.equal(g.files.length,12)
+  assert.equal(g.all.length,24)
+  assert.equal(g.cover.id,12)
+  assert.equal(new Set(g.files.map(x=>x.stamp.slice(0,7))).size,12)
+})
+test('Map projection respects hemispheres',()=>{
+  assert.deepEqual(project(0,0),[.5,.5])
+  assert.deepEqual(project(90,-180),[0,0])
+  assert.deepEqual(project(-90,180),[1,1])
+})

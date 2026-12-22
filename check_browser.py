@@ -86,6 +86,9 @@ with TemporaryDirectory() as tmp, sync_playwright() as playwright:
             assert len(list((dest/'2024'/'2024_06_Прогулка_в_парке').glob('*.jpg'))) == 49
             browser.close()
 
+        finally:
+            http.shutdown()
+
     check_root = root.parent/'review'
     check_root.mkdir()
     photo = check_root/'а.png'

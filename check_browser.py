@@ -40,9 +40,15 @@ def check(page, url):
     page.click("#theme")
     expect(page.locator("body")).to_have_class("dark")
     page.click("#openTransfer")
-    page.click("#choose")
+    page.click("#sort")
     expect(page.locator("#copy")).to_be_visible(timeout=15000)
     expect(page.locator("#summary")).to_contain_text("Копировать · 50")
+    expect(page.locator("#tree summary")).to_have_count(2)
+    page.locator("#tree summary").filter(has_text="Летний_парк").click()
+    page.locator("#tree input").fill("2024_06_Прогулка в парке")
+    expect(page.locator("#copy")).to_be_hidden()
+    page.click("#applyNames")
+    expect(page.locator("#tree")).to_contain_text("2024/2024_06_Прогулка_в_парке",timeout=15000)
     page.click("#copy")
     expect(page.locator("#notice")).to_contain_text("Проверка завершена",timeout=30000)
     page.click("#choose")
@@ -71,6 +77,7 @@ with TemporaryDirectory() as tmp, sync_playwright() as playwright:
             browser = playwright.chromium.launch()
             check(browser.new_page(), http.url)
             assert len(list(dest.rglob('*.jpg'))) == 50
+            assert len(list((dest/'2024'/'2024_06_Прогулка_в_парке').glob('*.jpg'))) == 49
             browser.close()
         finally:
             http.shutdown()

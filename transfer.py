@@ -12,6 +12,8 @@ import sys
 import threading
 import unicodedata
 
+from sorting import layout, proposals, safe_name
+
 
 def choose_folder():
     # Tk needs its own main thread, particularly on macOS.
@@ -102,7 +104,7 @@ class Entry:
     duplicate: bool
 
 
-def plan(root, dest, extensions, progress):
+def plan(root, dest, extensions, progress, occupied=None):
     if root.is_relative_to(dest) or dest.is_relative_to(root) or root.samefile(dest):
         raise ValueError('Выберите две отдельные папки без вложения друг в друга.')
     extensions = extensions | {'.aae'}
@@ -125,6 +127,8 @@ def plan(root, dest, extensions, progress):
             if base == dest:
                 known[signature] = data
                 reserved.add(normalized(batch[0].with_suffix('')))
+                if occupied is not None:
+                    occupied.add(normalized(batch[0].with_suffix('')))
                 continue
             if signature in known:
                 matches = list(known[signature])
@@ -153,7 +157,8 @@ def plan(root, dest, extensions, progress):
 
 
 class Transfer:
-    def __init__(self, root, extensions, picker=choose_folder):
+    def __init__(self, root, extensions, picker=choose_folder, dates=None):
+        self.dates = dates or {}
         self.root, self.extensions, self.picker = root, extensions, picker
         self.lock = threading.RLock()
         self.state = dict(phase='idle', source=str(root))
@@ -163,18 +168,27 @@ class Transfer:
         with self.lock:
             self.state.update(values)
 
-    def action(self, command='', token=''):
+    def action(self, command='', token='', edits=None):
         with self.lock:
             phase = self.state['phase']
             if command == 'cancel' and phase in ('planning','copying'):
                 self.stop.set()
-            elif command == 'choose' and phase not in ('planning','copying'):
-                self.state = dict(phase='planning', source=str(self.root),
+            elif command == 'rename' and phase == 'ready' and token == self.state['token'] and self.state.get('sorted'):
+                if not isinstance(edits, dict) or not edits or not edits.keys() <= self.preview.keys():
+                    raise ValueError('Проверьте список папок')
+                changes = {Path(k): Path(k).parent/safe_name(v) for k,v in edits.items()}
+                self.state = dict(phase='planning', sorted=True, source=str(self.root),
+                                  destination=str(self.dest), message='Пересчитываем план')
+                self.stop.clear()
+                self.folders = {k: changes.get(v, v) for k,v in self.folders.items()}
+                threading.Thread(target=self.run, args=(self.finish_plan,)).start()
+            elif command in ('choose','sort') and phase not in ('planning','copying'):
+                self.state = dict(phase='planning', sorted=command=='sort', source=str(self.root),
                                   message='Выберите папку в системном окне')
                 self.stop.clear()
                 threading.Thread(target=self.run, args=(self.prepare,)).start()
             elif command == 'copy' and phase == 'ready' and token == self.state['token']:
-                self.update(phase='copying', message='Проверяем диск', copied=0, checked=0)
+                self.update(phase='copying', preview={}, message='Проверяем диск', copied=0, checked=0)
                 threading.Thread(target=self.run, args=(self.copy,)).start()
             elif command:
                 raise ValueError('Обновите план')
@@ -199,14 +213,25 @@ class Transfer:
         self.dest = Path(selected).resolve(strict=True)
         self.ids = identity(self.root), identity(self.dest)
         self.progress(destination=str(self.dest))
-        self.entries, self.required = plan(self.root, self.dest, self.extensions, self.progress)
+        self.occupied = set()
+        self.entries, self.required = plan(self.root, self.dest, self.extensions, self.progress, self.occupied)
+        if self.state.get('sorted'):
+            self.original = self.entries
+            self.folders, self.reasons = proposals(self.entries, self.root, self.dates)
+        self.finish_plan()
+
+    def finish_plan(self):
+        self.preview = {}
+        if self.state.get('sorted'):
+            self.entries, self.preview = layout(self.original, self.root, self.dest, self.folders,
+                                                self.reasons, self.occupied)
         free = shutil.disk_usage(self.dest).free
         count = sum(not e.duplicate for e in self.entries)
         samples = [str(e.target.relative_to(self.dest)) for e in self.entries if not e.duplicate][:5]
         reason = ('Недостаточно места' if free < self.required else
                   'Все файлы уже есть в архиве' if self.entries and not count else
                   'Подходящих файлов нет' if not self.entries else '')
-        self.progress(phase='blocked' if reason else 'ready', message=reason,
+        self.progress(preview=self.preview, phase='blocked' if reason else 'ready', message=reason,
                       required=self.required, free=free, count=count, samples=samples,
                       duplicates=len(self.entries)-count, token=secrets.token_hex(16))
 

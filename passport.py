@@ -120,7 +120,8 @@ def preview(root, name, edge):
 
 
 def server(root, catalog, items, transfer=None):
-    transfer = transfer or Transfer(root, MEDIA)
+    transfer = transfer or Transfer(root, MEDIA, dates={
+        row['name']: row['date'] for row in items.values() if row['date']})
     prefix = '/' + secrets.token_urlsafe(32) + '/'
     lock = threading.Lock()
 
@@ -172,7 +173,13 @@ def server(root, catalog, items, transfer=None):
             kind, _, key = self.route().partition('/')
             if kind == 'transfer' and self.headers.get('Origin') == 'http://' + self.server.host:
                 try:
-                    result = transfer.action(key, self.headers.get('X-Plan'))
+                    edits = None
+                    if key == 'rename':
+                        length = int(self.headers.get('Content-Length', 0))
+                        if not 0 < length <= 2_000_000:
+                            return self.send_error(400)
+                        edits = json.loads(self.rfile.read(length))
+                    result = transfer.action(key, self.headers.get('X-Plan'), edits)
                 except ValueError:
                     return self.send_error(409)
                 return self.reply(json.dumps(result).encode())

@@ -15,6 +15,7 @@ import webbrowser
 
 from PIL import Image, ImageOps
 from transfer import Transfer
+from cleanup import Cleanup
 
 try:
     import pillow_heif
@@ -122,6 +123,7 @@ def preview(root, name, edge):
 def server(root, catalog, items, transfer=None):
     transfer = transfer or Transfer(root, MEDIA, dates={
         row['name']: row['date'] for row in items.values() if row['date']})
+    cleanup = Cleanup(root)
     prefix = '/' + secrets.token_urlsafe(32) + '/'
     lock = threading.Lock()
 
@@ -154,6 +156,11 @@ def server(root, catalog, items, transfer=None):
             if route == 'archive.js':
                 return self.reply(Path(__file__).with_name('archive.js').read_bytes(),
                                   'text/javascript; charset=utf-8')
+            if route == 'cleanup.js':
+                return self.reply(Path(__file__).with_name('cleanup.js').read_bytes(),
+                                  'text/javascript; charset=utf-8')
+            if route == 'cleanup':
+                return self.reply(json.dumps(cleanup.action()).encode())
             if route == 'transfer':
                 return self.reply(json.dumps(transfer.action()).encode())
             if route == 'items':
@@ -171,6 +178,10 @@ def server(root, catalog, items, transfer=None):
 
         def do_POST(self):
             kind, _, key = self.route().partition('/')
+            if kind == 'cleanup' and key in ('start', 'cancel') and self.headers.get('Origin') == 'http://' + self.server.host:
+                with lock:
+                    snapshot = {k: v.copy() for k,v in items.items()} if key == 'start' else None
+                return self.reply(json.dumps(cleanup.action(key, snapshot)).encode())
             if kind == 'transfer' and self.headers.get('Origin') == 'http://' + self.server.host:
                 try:
                     edits = None

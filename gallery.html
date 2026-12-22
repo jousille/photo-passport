@@ -56,6 +56,26 @@ aside{overflow:auto}
 #tree details div{display:flex;align-items:center;gap:10px;font-size:13px;margin-bottom:8px}
 #tree img{width:50px;height:50px;border-radius:8px}
 #sort,#applyNames{background:var(--rose);margin:4px 0}
+
+#clean{width:min(1040px,94vw);padding:clamp(15px,3vw,38px);text-align:left}
+#clean h2{font:34px Georgia,serif;margin:0}
+#clean header{align-items:center}
+#clean p{margin:10px 0;line-height:1.55;color:var(--muted)}
+#clean nav{display:flex;flex-wrap:wrap;gap:5px;margin:15px 0}
+#clean progress{width:100%;accent-color:var(--accent)}
+#runClean{background:var(--rose)}
+#clean .metric{font:26px Georgia,serif;color:var(--accent);margin:20px 0 4px}
+#clean article{padding:16px;background:var(--side);border-radius:14px;margin-bottom:12px}
+#clean h3{font-size:15px;font-weight:500;margin:0 0 12px}
+#clean .compare{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(205px,100%),1fr));gap:14px}
+#clean .tile{background:var(--bg);aspect-ratio:1.4}
+#clean .tile img{object-fit:contain}
+#clean figcaption{white-space:normal;overflow-wrap:anywhere;line-height:1.45}
+#clean strong{font-weight:500;color:var(--accent)}
+#cleanZoom img{max-height:70vh}
+#clean .qualityList{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(230px,100%),1fr));gap:10px}
+#clean .qualityList article{margin:0}
+#clean .qualityList .compare{display:block}
 </style>
 <aside>
 <div class="brand">Photo <i>Passport</i></div>
@@ -67,6 +87,7 @@ aside{overflow:auto}
 <button data-view="video"><span>▷</span>Видео</button>
 <button data-view="fav"><span>♡</span>Избранное</button>
 <button data-view="unknown"><span>?</span>Без даты</button>
+<button id="openClean"><span>◫</span>Очистка</button>
 <button id="openTransfer"><span>⇩</span>Копия на диск</button>
 <button id="theme" style="margin-top:auto"><span>◐</span>Сменить тему</button>
 </aside>
@@ -94,6 +115,20 @@ aside{overflow:auto}
 <button id="stop" hidden>Остановить после файла</button>
 <button id="hideTransfer">Закрыть</button>
 </dialog>
+<dialog id="clean">
+<header><h2>Очистка</h2><button id="closeClean">Закрыть</button></header>
+<p>Проверим всю открытую папку. Файлы останутся на месте. Во время анализа можно вернуться в галерею.</p>
+<button id="runClean">Начать проверку</button>
+<button id="cancelClean" hidden>Остановить</button>
+<p id="cleanStatus" role="status"></p><progress hidden></progress>
+<div id="cleanResults" hidden>
+<div class="metric"></div><p>Оценка по точным копиям за вычетом защищённых файлов. Реальный объём зависит от файловой системы.</p>
+<nav></nav><p id="cleanHelp"></p>
+<div id="comparisons"></div>
+<button id="moreClean">Ещё группы</button>
+</div>
+</dialog>
+<dialog id="cleanZoom"><div></div><p></p><button>Закрыть</button></dialog>
 <script src="archive.js"></script>
 <script>
 const $=s=>document.querySelector(s), grid=$('#grid'), dlg=$('dialog')
@@ -357,4 +392,4 @@ transferDialog.onclose=()=>clearTimeout(timer)
 $('#choose').onclick=()=>syncTransfer('choose')
 $('#copy').onclick=()=>syncTransfer('copy')
 $('#stop').onclick=()=>syncTransfer('cancel')
-</script></html>
+</script><script src="cleanup.js"></script></html>

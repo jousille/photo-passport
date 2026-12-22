@@ -39,6 +39,12 @@ def check(page, url):
     expect(page.locator("figure")).to_have_count(1)
     page.click("#theme")
     expect(page.locator("body")).to_have_class("dark")
+    page.click("#openClean")
+    page.click("#runClean")
+    expect(page.locator("#cleanResults")).to_be_visible(timeout=20000)
+    page.click('[data-category="quality"]')
+    expect(page.locator("#cleanHelp")).to_contain_text("Проверьте кадры")
+    page.click("#closeClean")
     page.click("#openTransfer")
     page.click("#sort")
     expect(page.locator("#copy")).to_be_visible(timeout=15000)
@@ -78,6 +84,33 @@ with TemporaryDirectory() as tmp, sync_playwright() as playwright:
             check(browser.new_page(), http.url)
             assert len(list(dest.rglob('*.jpg'))) == 50
             assert len(list((dest/'2024'/'2024_06_Прогулка_в_парке').glob('*.jpg'))) == 49
+            browser.close()
+
+    check_root = root.parent/'review'
+    check_root.mkdir()
+    photo = check_root/'а.png'
+    Image.new('RGB',(100,100),'black').save(photo)
+    (check_root/'б.png').write_bytes(photo.read_bytes())
+    db = sqlite3.connect(catalog)
+    review = scan(check_root, db)
+    db.close()
+    with server(check_root, catalog, review) as http:
+        Thread(target=http.serve_forever, daemon=True).start()
+        try:
+            browser = playwright.chromium.launch()
+            page = browser.new_page()
+            page.goto(http.url)
+            expect(page.locator('#grid figure')).to_have_count(2)
+            page.click('#openClean')
+            page.click('#runClean')
+            expect(page.locator('#comparisons figure')).to_have_count(2)
+            expect(page.locator('#clean .metric')).to_contain_text(str(photo.stat().st_size))
+            page.locator('#comparisons .tile').first.click()
+            expect(page.locator('#cleanZoom img')).to_be_visible()
+            page.keyboard.press('Escape')
+            page.click('[data-category="quality"]')
+            expect(page.locator('#comparisons')).to_contain_text('Очень тёмный кадр')
+            assert len(list(check_root.iterdir())) == 2
             browser.close()
         finally:
             http.shutdown()

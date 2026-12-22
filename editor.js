@@ -1,4 +1,62 @@
 'use strict'
+// Chroma offsets indexed by input luminance. Keep texture instead of replacing
+// pixels with palette swatches. The endpoints keep black and white neutral.
+const rosePalette=[
+  [0,0x000000],[29,0x211B1E],[80,0x88706B],[132,0xC29A99],
+  [186,0xE2C0BD],[225,0xF4E6DD],[255,0xFFFFFF]
+]
+const roseCurve=Array.from({length:256},(_,i)=>{
+  let n=1
+  while(rosePalette[n][0]<i)n++
+  const [a,left]=rosePalette[n-1], [b,right]=rosePalette[n]
+  const [r,g,blue]=[16,8,0].map(shift=>{
+    const lo=(left>>shift)&255,hi=(right>>shift)&255
+    return lo+(hi-lo)*(i-a)/(b-a)
+  })
+  const y=.2126*r+.7152*g+.0722*blue
+  return [r-y,g-y,blue-y]
+})
+const rosePresets=[
+  {label:'Luxury Vintage 03 · Warm Rose',settings:{exposure:.2,contrast:12,temperature:9,rose:12,warmRose:55,saturation:-4,lights:-20,shadows:2,grain:12,soft:26}},
+  {label:'Luxury Vintage 02 · Soft Rose',settings:{exposure:.2,contrast:12,temperature:4,rose:21,saturation:-6,lights:-14,shadows:-4,grain:14,soft:26}}
+]
+function gradePatch(p,s,seed){
+  const gain=2**s.exposure,contrast=1+s.contrast/100,sat=1+s.saturation/100
+  const strength=(s.warmRose||0)/100
+  for(let i=0;i<p.length;i+=4){
+    const r=p[i],g=p[i+1],b=p[i+2]
+    const lum=.2126*r+.7152*g+.0722*b,t=lum/255,mid=4*t*(1-t)
+    const lift=mid*(s.shadows*(1-t)+s.lights*t)
+    seed=(Math.imul(seed,1664525)+1013904223)>>>0
+    const noise=(seed/4294967296-.5)*s.grain*.55
+    let base=(gain*lum-127.5)*contrast+127.5+lift+noise
+    const k=sat*gain*contrast
+    let red=mid*(s.temperature*.42+s.rose*.32)
+    let green=-mid*s.rose*.26
+    let blue=mid*(s.rose*.25-s.temperature*.42)
+    if(strength){
+      // Reduce tint on warm skin-like colours and vivid reds. This is a
+      // continuous colour mask, not face detection or a geometric edit.
+      const mask=Math.min(1,Math.max(0,(r-g)/28))*Math.min(1,Math.max(0,(g-b+16)/24))
+      const vivid=Math.min(1,Math.max(0,(r-Math.max(g,b)-25)/60))
+      const protect=Math.max(mask,vivid)
+      const tint=strength*(1-.92*protect)*.72
+      const curve=roseCurve[Math.round(lum)]
+      const yellow=Math.min(1,Math.max(0,(Math.min(r,g)-b)/52))*(1-mask)
+      const scale=1-strength*protect
+      red=red*scale+curve[0]*tint
+      green=green*scale+curve[1]*tint-6*yellow*strength
+      blue=blue*scale+curve[2]*tint+34*yellow*strength
+      // Compress hot highlights gently to preserve cream tones.
+      if(base>205)base+=(205+50*(1-Math.exp(-(base-205)/50))-base)*Math.min(1,strength*1.75)
+    }
+    p[i]=base+(r-lum)*k+red
+    p[i+1]=base+(g-lum)*k+green
+    p[i+2]=base+(b-lum)*k+blue
+  }
+  return seed
+}
+if(typeof module!=='undefined')module.exports={rosePresets,gradePatch}
 let batchMode=false
 const picked=new Map()
 function selectionState(){
@@ -19,14 +77,14 @@ function attachPick(card,x){
   card.append(b)
   sync()
 }
-{
+if(typeof document!=='undefined'){
   const studio=$('#studio'), status=$('#studioStatus'), before=$('#original'), after=$('#adjusted')
   let photos=[],index=0,image=null,settings,history=[],revision=0,frame,stored=[],chosen=null
   let busy=false,stop=false
   const controls={
     exposure:['Экспозиция',-2,2,.05],contrast:['Контраст',-100,100],
     temperature:['Температура',-100,100],rose:['Оттенок',-100,100],
-    saturation:['Насыщенность',-100,100],lights:['Света',-100,100],
+    warmRose:['Warm Rose',0,100],saturation:['Насыщенность',-100,100],lights:['Света',-100,100],
     shadows:['Тени',-100,100],grain:['Зерно',0,100],soft:['Мягкие края',0,100],
     zoom:['Масштаб',100,300],x:['По горизонтали',0,100],y:['По вертикали',0,100]
   }
@@ -34,7 +92,7 @@ function attachPick(card,x){
   for(const key in controls)start[key]??=0
   const colors=Object.keys(controls).filter(k=>!['zoom','x','y'].includes(k))
   const builtin=[
-    {label:'Luxury Vintage 02 · Soft Rose',settings:{exposure:.2,contrast:12,temperature:4,rose:21,saturation:-6,lights:-14,shadows:-4,grain:14,soft:26}},
+    ...rosePresets,
     {label:'Тёплая плёнка',settings:{temperature:24,contrast:8,lights:-18,shadows:14,grain:22}},
     {label:'Чёрно-белый',settings:{contrast:18,saturation:-100,shadows:6}}
   ]
@@ -75,21 +133,10 @@ function attachPick(card,x){
       ctx.drawImage(copy,0,0)
       ctx.globalAlpha=1;copy.width=1
     }
-    const gain=2**s.exposure,contrast=1+s.contrast/100,sat=1+s.saturation/100
     let seed=123
     for(let y=0;y<H;y+=256){
       const patch=ctx.getImageData(0,y,W,Math.min(256,H-y)),p=patch.data
-      for(let i=0;i<p.length;i+=4){
-        const lum=.2126*p[i]+.7152*p[i+1]+.0722*p[i+2], t=lum/255, mid=4*t*(1-t)
-        const lift=mid*(s.shadows*(1-t)+s.lights*t)
-        seed=(Math.imul(seed,1664525)+1013904223)>>>0
-        const noise=(seed/4294967296-.5)*s.grain*.55
-        const base=(gain*lum-127.5)*contrast+127.5+lift+noise
-        const k=sat*gain*contrast
-        p[i]=base+(p[i]-lum)*k+mid*(s.temperature*.42+s.rose*.32)
-        p[i+1]=base+(p[i+1]-lum)*k-mid*s.rose*.26
-        p[i+2]=base+(p[i+2]-lum)*k+mid*(s.rose*.25-s.temperature*.42)
-      }
+      seed=gradePatch(p,s,seed)
       ctx.putImageData(patch,0,y)
     }
   }

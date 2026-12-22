@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import secrets
 import sqlite3
+import sys
 import threading
 import webbrowser
 
@@ -23,6 +24,18 @@ except ImportError:
 VIDEO = {'.mov', '.mp4', '.m4v', '.avi', '.mkv'}
 MEDIA = VIDEO | {'.jpg', '.jpeg', '.png', '.heic', '.heif', '.webp', '.tif', '.tiff'}
 LIMIT = threading.Semaphore(2)
+
+
+def report(*args, **kwargs):
+    """Do not abort a scan when a redirected Windows console lacks Cyrillic."""
+    if sys.stdout is None:
+        return
+    try:
+        print(*args, **kwargs)
+    except UnicodeEncodeError:
+        message = ' '.join(map(str, args)).encode('utf-8') + b'\n'
+        sys.stdout.buffer.write(message)
+        sys.stdout.buffer.flush()
 
 
 def inspect(path):
@@ -56,7 +69,7 @@ def scan(root, db):
     found, changed = set(), []
 
     def warn(err):
-        print('Пропущено:', err)
+        report('Пропущено:', err)
 
     for folder, dirs, files in os.walk(root, onerror=warn):
         base = Path(folder)
@@ -74,7 +87,7 @@ def scan(root, db):
                     changed.append(path)
             except OSError as err:
                 warn(err)
-    print(f'Найдено: {len(found)}. Проверяем файлы: {len(changed)}', flush=True)
+    report(f'Найдено: {len(found)}. Проверяем файлы: {len(changed)}', flush=True)
     with ThreadPoolExecutor(3) as workers, db:
         for i, (path, data) in enumerate(zip(changed, workers.map(inspect, changed)), 1):
             if data:
@@ -84,7 +97,7 @@ def scan(root, db):
                     taken=excluded.taken,video=excluded.video''',
                            (str(root), str(path.relative_to(root)), *data))
             if i % 500 == 0:
-                print(i, '/', len(changed), flush=True)
+                report(i, '/', len(changed), flush=True)
                 db.commit()
     rows = db.execute('''SELECT id,name,taken,video,fav FROM media
         WHERE root=? ORDER BY taken DESC,name''', (str(root),))
@@ -193,10 +206,12 @@ def main():
         raise SystemExit('Выберите отдельную папку с фотографиями вне каталога приложения.')
     catalog.parent.mkdir(exist_ok=True)
     db = sqlite3.connect(catalog)
-    items = scan(root, db)
-    db.close()
+    try:
+        items = scan(root, db)
+    finally:
+        db.close()
     with server(root, catalog, items) as http:
-        print('Для остановки нажмите Ctrl+C\n', http.url, flush=True)
+        report('Для остановки нажмите Ctrl+C\n', http.url, flush=True)
         webbrowser.open(http.url)
         try:
             http.serve_forever()

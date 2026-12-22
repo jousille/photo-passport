@@ -39,6 +39,15 @@ section{margin-top:26px}#years{display:flex;gap:6px;flex-wrap:wrap}
 dialog img{height:66vh}dialog p{max-width:720px;margin:16px auto}
 aside{overflow:auto}
 @media(max-width:780px){#grid.groups{grid-template-columns:1fr}.brand{font-size:25px}}
+
+#transfer{width:min(640px,94vw);text-align:left;padding:28px}
+#transfer h2{font:30px Georgia,serif;margin:0 0 16px}
+#transfer p{line-height:1.6}
+#summary{background:var(--side);border-radius:14px;padding:16px;white-space:pre-wrap;line-height:1.7}
+#transfer progress{width:100%;accent-color:var(--accent)}
+#choose,#copy{background:var(--rose);margin:4px 0}
+#transfer .muted{font-size:14px;color:var(--muted)}
+#openTransfer{color:var(--accent)}
 </style>
 <aside>
 <div class="brand">Photo <i>Passport</i></div>
@@ -50,6 +59,7 @@ aside{overflow:auto}
 <button data-view="video"><span>▷</span>Видео</button>
 <button data-view="fav"><span>♡</span>Избранное</button>
 <button data-view="unknown"><span>?</span>Без даты</button>
+<button id="openTransfer"><span>⇩</span>Копия на диск</button>
 <button id="theme" style="margin-top:auto"><span>◐</span>Сменить тему</button>
 </aside>
 <main>
@@ -61,6 +71,18 @@ aside{overflow:auto}
 </main>
 <dialog><div id="picture"></div><p></p><button id="earlier">←</button><button id="pick">♡</button><button id="later">→</button>
 <button onclick="this.closest('dialog').close()">Закрыть</button></dialog>
+<dialog id="transfer">
+<h2>Копия на диск</h2>
+<p>Копируем всю открытую папку с вложенными альбомами. Фильтры галереи не влияют на выбор файлов.</p>
+<div id="summary"></div>
+<p id="notice" role="status"></p>
+<progress hidden></progress>
+<p class="muted">Сначала проверим место и дубликаты. Запись начнётся только после подтверждения. Можно закрыть окно, оставив программу запущенной.</p>
+<button id="choose">Выбрать папку на диске</button>
+<button id="copy" hidden>Подтвердить копирование</button>
+<button id="stop" hidden>Остановить после файла</button>
+<button id="hideTransfer">Закрыть</button>
+</dialog>
 <script src="archive.js"></script>
 <script>
 const $=s=>document.querySelector(s), grid=$('#grid'), dlg=$('dialog')
@@ -190,4 +212,57 @@ fetch('items').then(r=>r.json()).then(data=>{
   items=data.map(describe).sort((a,b)=>(b.date||b.stamp).localeCompare(a.date||a.stamp))
   render()
 }).catch(()=>$('#status').textContent='Не удалось открыть каталог')
+</script>
+<script>
+const transferDialog=$('#transfer')
+let timer, planToken='', sequence=0
+function bytes(n){
+  const i=Math.min(4,Math.floor(Math.log2(Math.max(1,n))/10))
+  return (n/1024**i).toLocaleString('ru',{maximumFractionDigits:2})+' '+['Б','КиБ','МиБ','ГиБ','ТиБ'][i]
+}
+async function syncTransfer(command=''){
+  clearTimeout(timer)
+  const request=++sequence
+  for(const id of ['#choose','#copy','#stop'])$(id).disabled=true
+  try{
+    const response=await fetch('transfer'+(command?'/'+command:''),command?
+      {method:'POST',headers:{'X-Plan':planToken}}:{})
+    if(!response.ok)throw Error()
+    const s=await response.json()
+    if(request!==sequence)return
+    planToken=s.token||''
+    const busy=['planning','copying'].includes(s.phase)
+    const lines=['Откуда · '+s.source]
+    if(s.destination)lines.push('Куда · '+s.destination)
+    if(s.count!=null){
+      lines.push('', 'Копировать · '+s.count+'   /   Дубликаты · '+s.duplicates,
+        'Нужно '+bytes(s.required)+'   /   Свободно при проверке '+bytes(s.free))
+      if(s.phase==='ready')lines.push('', 'Примеры новых файлов',...s.samples)
+      if(s.checked!=null)lines.push('Скопировано и проверено · '+s.copied+'   /   Совпадений проверено · '+(s.checked-s.copied))
+    }
+    $('#summary').textContent=lines.join('\n')
+    $('#notice').textContent=s.message||''
+    $('#notice').style.color=s.phase==='error'?'var(--accent)':''
+    $('#copy').hidden=s.phase!=='ready'
+    $('#choose').hidden=busy
+    $('#choose').textContent=s.destination?'Выбрать папку заново':'Выбрать папку на диске'
+    $('#stop').hidden=!busy||!s.destination
+    const bar=$('#transfer progress')
+    bar.hidden=!busy
+    if(s.phase==='copying'){bar.max=s.count+s.duplicates;bar.value=s.checked}
+    else bar.removeAttribute('value')
+    if(busy&&transferDialog.open)timer=setTimeout(()=>syncTransfer(),750)
+  }catch{
+    $('#copy').hidden=true
+    $('#notice').textContent='Не удалось обновить состояние. Откройте окно заново и проверьте результат.'
+  }finally{
+    if(request===sequence)for(const id of ['#choose','#copy','#stop'])$(id).disabled=false
+  }
+}
+$('#openTransfer').onclick=()=>{transferDialog.showModal();syncTransfer()}
+$('#hideTransfer').onclick=()=>transferDialog.close()
+transferDialog.onclose=()=>clearTimeout(timer)
+$('#choose').onclick=()=>syncTransfer('choose')
+$('#copy').onclick=()=>syncTransfer('copy')
+$('#stop').onclick=()=>syncTransfer('cancel')
 </script></html>

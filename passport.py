@@ -1,4 +1,4 @@
-"""Local read-only gallery. Only the catalog is writable."""
+"""Local gallery with optional verified archive copies."""
 import argparse
 from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime
@@ -14,6 +14,7 @@ import threading
 import webbrowser
 
 from PIL import Image, ImageOps
+from transfer import Transfer
 
 try:
     import pillow_heif
@@ -118,7 +119,8 @@ def preview(root, name, edge):
         return out.getvalue()
 
 
-def server(root, catalog, items):
+def server(root, catalog, items, transfer=None):
+    transfer = transfer or Transfer(root, MEDIA)
     prefix = '/' + secrets.token_urlsafe(32) + '/'
     lock = threading.Lock()
 
@@ -151,6 +153,8 @@ def server(root, catalog, items):
             if route == 'archive.js':
                 return self.reply(Path(__file__).with_name('archive.js').read_bytes(),
                                   'text/javascript; charset=utf-8')
+            if route == 'transfer':
+                return self.reply(json.dumps(transfer.action()).encode())
             if route == 'items':
                 with lock:
                     data = json.dumps(list(items.values()), ensure_ascii=False).encode()
@@ -166,6 +170,12 @@ def server(root, catalog, items):
 
         def do_POST(self):
             kind, _, key = self.route().partition('/')
+            if kind == 'transfer' and self.headers.get('Origin') == 'http://' + self.server.host:
+                try:
+                    result = transfer.action(key, self.headers.get('X-Plan'))
+                except ValueError:
+                    return self.send_error(409)
+                return self.reply(json.dumps(result).encode())
             if (self.headers.get('Origin') != 'http://' + self.server.host or
                     kind != 'favorite' or not key.isdecimal() or int(key) not in items):
                 return self.send_error(403)

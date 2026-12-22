@@ -7,7 +7,8 @@ from threading import Thread
 from PIL import Image
 from playwright.sync_api import sync_playwright, expect
 
-from passport import scan, server
+from passport import scan, server, MEDIA
+from transfer import Transfer
 
 
 def check(page, url):
@@ -38,6 +39,15 @@ def check(page, url):
     expect(page.locator("figure")).to_have_count(1)
     page.click("#theme")
     expect(page.locator("body")).to_have_class("dark")
+    page.click("#openTransfer")
+    page.click("#choose")
+    expect(page.locator("#copy")).to_be_visible(timeout=15000)
+    expect(page.locator("#summary")).to_contain_text("Копировать · 50")
+    page.click("#copy")
+    expect(page.locator("#notice")).to_contain_text("Проверка завершена",timeout=30000)
+    page.click("#choose")
+    expect(page.locator("#notice")).to_contain_text("Все файлы уже есть",timeout=15000)
+    page.click("#hideTransfer")
     page.set_viewport_size({"width": 390, "height": 844})
     assert page.evaluate("document.documentElement.scrollWidth <= innerWidth")
     assert not errors, errors
@@ -48,16 +58,19 @@ with TemporaryDirectory() as tmp, sync_playwright() as playwright:
     for i in range(50):
         folder = root/('2024_06_Летний_парк' if i < 49 else '2022_Зима')
         folder.mkdir(parents=True, exist_ok=True)
-        Image.new('RGB', (160, 90), (90+i, 130, 140)).save(folder/f'{i}.jpg')
+        Image.new('RGB', (160+i, 90), (90+i, 130, 140)).save(folder/f'{i}.jpg')
     catalog = Path(tmp)/'catalog.sqlite3'
     db = sqlite3.connect(catalog)
     items = scan(root, db)
     db.close()
-    with server(root, catalog, items) as http:
+    dest = Path(tmp).resolve()/'backup'
+    dest.mkdir()
+    with server(root, catalog, items, Transfer(root, MEDIA, lambda: dest)) as http:
         Thread(target=http.serve_forever, daemon=True).start()
         try:
             browser = playwright.chromium.launch()
             check(browser.new_page(), http.url)
+            assert len(list(dest.rglob('*.jpg'))) == 50
             browser.close()
         finally:
             http.shutdown()

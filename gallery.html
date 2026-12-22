@@ -92,6 +92,16 @@ aside{overflow:auto}
 #smartGrid .original{font-size:12px;color:var(--muted);overflow-wrap:anywhere}
 #smart details{margin:12px 0}
 #smart summary{cursor:pointer}
+#albumInfo{font-size:14px;color:var(--muted);line-height:1.6}
+#albumInfo button,.editFace{color:var(--accent);padding:8px 10px;background:var(--side);margin:6px}
+#grid.portraits{grid-template-columns:repeat(auto-fill,minmax(min(190px,100%),1fr))}
+.portraits .tile{aspect-ratio:1;border-radius:50%}
+.portraits canvas{width:100%}
+.portraits .group{text-align:center}
+#editPerson{width:min(460px,94vw);padding:26px}
+#faceSample canvas{width:144px;border-radius:50%}
+#faceName{display:block;margin:14px auto}
+#editPerson form button[type=submit]{background:var(--rose)}
 </style>
 <aside>
 <div class="brand">Photo <i>Passport</i></div>
@@ -99,6 +109,8 @@ aside{overflow:auto}
 <button class="active" data-view="all"><span>▦</span>Все файлы</button>
 <button data-view="time"><span>◷</span>Хронология</button>
 <button data-view="events"><span>▤</span>События</button>
+<button data-view="portraits"><span>♙</span>Люди</button>
+<button data-view="places"><span>◎</span>Места</button>
 <button data-view="photo"><span>▧</span>Фотографии</button>
 <button data-view="video"><span>▷</span>Видео</button>
 <button data-view="fav"><span>♡</span>Избранное</button>
@@ -112,7 +124,7 @@ aside{overflow:auto}
 <header><h1>Все файлы</h1><input type="search" placeholder="Поиск по имени или папке" aria-label="Поиск"></header>
 <section><div id="years"></div><button id="back" hidden>← К подборкам</button></section>
 <p id="status" aria-live="polite">Открываем каталог…</p>
-<div id="grid"></div>
+<div id="albumInfo"></div><div id="grid"></div>
 <footer><button id="prev">← Назад</button><div id="page"></div><button id="next">Далее →</button></footer>
 </main>
 <dialog><div id="picture"></div><p></p><button id="earlier">←</button><button id="pick">♡</button><button id="later">→</button>
@@ -160,7 +172,12 @@ aside{overflow:auto}
 <footer><button id="aiBack" hidden>← Назад</button><button id="aiNext" hidden>Далее →</button></footer>
 </dialog>
 <dialog id="aiZoom"><div></div><p></p><button>Закрыть</button></dialog>
-<script src="archive.js"></script>
+<dialog id="editPerson">
+<div id="faceSample"></div><p id="faceNote"></p>
+<form><input id="faceName" maxlength="64" placeholder="Имя" aria-label="Имя человека">
+<button type="submit">Сохранить</button><button type="button" id="separateFace">Выделить отдельно</button>
+<button type="button" onclick="this.closest('dialog').close()">Отмена</button></form></dialog>
+<script src="archive.js"></script><script src="albums.js"></script>
 <script>
 const $=s=>document.querySelector(s), grid=$('#grid'), dlg=$('dialog')
 let items=[], view='all', page=0, year='', opened=null, previousPage=0, selected=0, current=[]
@@ -224,6 +241,7 @@ function fileCard(x,index){
   star.textContent=x.fav?'♥':'♡'
   star.setAttribute('aria-pressed',x.fav)
   star.onclick=()=>favorite(x,star)
+  if(view==='portraits'&&opened)faceActions(card,opened.faces.get(x.id))
   return card
 }
 function groupCard(g){
@@ -232,23 +250,28 @@ function groupCard(g){
   card.innerHTML='<span class="tile"></span><b></b><em></em>'
   const [tile,title,detail]=card.children
   preview(tile,g.cover)
+  if(view==='portraits')faceCover(tile,g)
   const date=human(g.start)+(g.end!==g.start?' – '+human(g.end):'')
-  title.textContent=view==='events'?g.title:date
-  detail.textContent=(view==='events'?date+' · ':'')+'Файлов: '+g.files.length
+  title.textContent=view==='time'?date:g.title
+  detail.textContent=(g.subtitle?g.subtitle+' · ':view==='events'?date+' · ':'')+'Файлов: '+g.files.length
   card.title=g.key
   card.onclick=()=>{previousPage=page;opened=g;page=0;render();scrollTo(0,0)}
   return card
 }
 function render(){
   const query=$('input').value.trim().toLowerCase().replaceAll('_',' ')
-  const grouped=view==='time'||view==='events'
+  const album=view==='portraits'||view==='places'
+  const grouped=album||view==='time'||view==='events'
+  albumHelp()
+  $('input').placeholder=album?(view==='places'?'Город или страна':'Имя человека'):'Поиск по имени или папке'
   const groups=grouped&&!opened
   $('#back').hidden=!opened
   const years=$('#years')
   years.replaceChildren()
-  const rows=(opened?opened.files:items).filter(x=>(grouped||filters[view](x))&&x.search.includes(query))
+  const rows=album?(opened?.files||[]):(opened?opened.files:items).filter(x=>(grouped||filters[view](x))&&x.search.includes(query))
   let list=rows
-  if(groups){
+  if(groups&&album)list=albumCards(query)
+  else if(groups){
     list=collections(rows,view==='events')
     const options=[...new Set(list.map(g=>g.start.slice(0,4)||'?'))]
     if(!options.includes(year))year=''
@@ -264,10 +287,12 @@ function render(){
   current=groups?[]:rows
   const pages=Math.ceil(list.length/size)
   page=Math.max(0,Math.min(page,pages-1))
-  $('h1').textContent=opened?(view==='events'?opened.title:human(opened.start)):$('aside .active').lastChild.textContent
+  $('h1').textContent=opened?(view==='time'?human(opened.start):opened.title):$('aside .active').lastChild.textContent
   const description=groups?'Подборок: '+list.length+' · Файлов: '+list.reduce((n,g)=>n+g.files.length,0):
     (opened&&view==='events'&&opened.key?opened.key+' · ':'')+'Файлов: '+list.length
   $('#status').textContent=list.length?description:'Здесь пока нет файлов'
+  if(view==='portraits'&&albumStatus)$('#status').textContent=albumStatus
+  grid.classList.toggle('portraits',view==='portraits'&&groups)
   $('#prev').disabled=!page
   $('#next').disabled=page+1>=pages
   $('#page').textContent=pages?page+1+' / '+pages:''
@@ -278,7 +303,8 @@ for(const b of document.querySelectorAll('[data-view]'))b.onclick=()=>{
   $('aside .active').classList.remove('active')
   b.classList.add('active')
   view=b.dataset.view
-  opened=null;year='';page=0;$('input').value='';render()
+  opened=null;year='';page=0;$('input').value=''
+  if(view==='portraits')loadPortraits();else render()
 }
 $('#back').onclick=()=>{opened=null;page=previousPage;render()}
 $('#theme').onclick=()=>document.body.classList.toggle('dark')

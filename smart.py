@@ -6,6 +6,7 @@ import sqlite3
 import threading
 from PIL import Image, ImageOps
 from local_models import Models
+from portraits import albums
 
 
 PERSON = re.compile(
@@ -39,6 +40,8 @@ class Smart:
                 embedding BLOB, name TEXT DEFAULT '');
             CREATE INDEX IF NOT EXISTS face_photo ON faces1(photo);
             ''')
+            if 'separate' not in {r[1] for r in db.execute('PRAGMA table_info(faces1)')}:
+                db.execute('ALTER TABLE faces1 ADD COLUMN separate INTEGER NOT NULL DEFAULT 0')
         self.valid = self.cached()
 
     def stamp(self, path):
@@ -131,7 +134,15 @@ class Smart:
                     faces=[dict(id=f,photo=k,box=json.loads(b),name=n)
                            for f,k,b,n in rows[offset:offset+24]])
 
-    def name(self, face, label):
+    def albums(self):
+        with self.lock:
+            ids = self.valid.copy()
+        with closing(sqlite3.connect(self.catalog)) as db:
+            rows = [row for row in db.execute(
+                'SELECT face,photo,box,embedding,name,separate FROM faces1') if row[1] in ids]
+        return dict(groups=albums(rows))
+
+    def name(self, face, label, separate=False):
         if not isinstance(label,str) or len(label)>64 or type(face) is not int:
             raise ValueError('Проверьте имя')
         with closing(sqlite3.connect(self.catalog)) as db, db:
@@ -139,7 +150,8 @@ class Smart:
             with self.lock:
                 if not row or row[0] not in self.valid:
                     raise ValueError('Лицо недоступно')
-            db.execute('UPDATE faces1 SET name=? WHERE face=?',(label.strip(),face))
+            db.execute('UPDATE faces1 SET name=?,separate=? WHERE face=?',
+                       (label.strip(),int(separate and not label.strip()),face))
         return dict(saved=True)
 
     def search(self, query):
@@ -161,7 +173,7 @@ class Smart:
                 length=len(selected)
                 examples=np.stack([v for name,v in refs if len(name)==length])
                 query=query[length:].strip()
-                for key,name,blob in db.execute('SELECT photo,name,embedding FROM faces1'):
+                for key,name,blob in db.execute('SELECT photo,name,embedding FROM faces1 WHERE separate=0'):
                     if key not in ids or (name and name.casefold()!=selected):
                         continue
                     score=float((examples @ np.frombuffer(blob,'<f4')).max())
@@ -185,6 +197,10 @@ class Smart:
             return self.status()
         if command=='search':
             return self.search(data.get('query'))
+        if command=='albums':
+            return self.albums()
+        if command=='separate':
+            return self.name(data.get('id'),'',True)
         if command=='people':
             return self.people(max(0,int(data.get('offset',0))))
         if command=='name':

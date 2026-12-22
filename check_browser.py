@@ -128,6 +128,18 @@ with TemporaryDirectory() as tmp, sync_playwright() as playwright:
             page.fill('#smart form input','Юля на море')
             page.click('#smart form button')
             expect(page.locator('#smartGrid figcaption')).to_have_count(2)
+            page.click('#smartClose')
+            page.click('[data-view="places"]')
+            expect(page.locator('#grid .group b')).to_have_text('Без геометки')
+            page.click('[data-view="portraits"]')
+            expect(page.locator('#grid .group b')).to_have_text('Юля')
+            page.click('#grid .group')
+            expect(page.locator('#grid figure')).to_have_count(2)
+            page.locator('.editFace').last.click()
+            page.click('#separateFace')
+            expect(page.locator('#grid figure')).to_have_count(1)
+            page.click('#back')
+            expect(page.locator('#grid .group')).to_have_count(2)
             assert len(list(check_root.iterdir())) == 2
             browser.close()
         finally:

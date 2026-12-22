@@ -17,6 +17,7 @@ from PIL import Image, ImageOps
 from transfer import Transfer
 from cleanup import Cleanup
 from smart import Smart
+from places import coordinates, gazetteer
 
 try:
     import pillow_heif
@@ -47,19 +48,24 @@ def inspect(path):
     except OSError:
         return None
     stamp = (stat.st_mtime_ns, stat.st_size)
-    taken = None
+    taken = location = None
     video = path.suffix.lower() in VIDEO
     if not video:
         try:
             with Image.open(path) as im:
                 exif = im.getexif()
+                if 34853 in exif:
+                    try:
+                        location = coordinates(exif.get_ifd(34853))
+                    except Exception:
+                        pass
                 value = exif.get(36867) or exif.get_ifd(34665).get(36867)
                 if value:
                     taken = datetime.strptime(value, '%Y:%m:%d %H:%M:%S').isoformat()
         except Exception:
             # Keep unreadable files visible, without guessing their capture date.
             pass
-    return (*stamp, taken, video)
+    return (*stamp, taken, video, location)
 
 
 def scan(root, db):
@@ -67,8 +73,10 @@ def scan(root, db):
         id INTEGER PRIMARY KEY, root TEXT, name TEXT, modified INTEGER,
         size INTEGER, taken TEXT, video INTEGER, fav INTEGER DEFAULT 0,
         UNIQUE(root, name))''')
+    if 'place' not in {r[1] for r in db.execute('PRAGMA table_info(media)')}:
+        db.execute('ALTER TABLE media ADD COLUMN place TEXT')
     old = {name: (mtime, size) for name, mtime, size in db.execute(
-        'SELECT name, modified, size FROM media WHERE root=?', (str(root),))}
+        'SELECT name, modified, size FROM media WHERE root=? AND place IS NOT NULL', (str(root),))}
     found, changed = set(), []
 
     def warn(err):
@@ -94,19 +102,21 @@ def scan(root, db):
     with ThreadPoolExecutor(3) as workers, db:
         for i, (path, data) in enumerate(zip(changed, workers.map(inspect, changed)), 1):
             if data:
-                db.execute('''INSERT INTO media(root,name,modified,size,taken,video)
-                    VALUES (?,?,?,?,?,?) ON CONFLICT(root,name) DO UPDATE SET
+                *metadata, gps = data
+                place = gazetteer().place(*gps) if gps else None
+                db.execute('''INSERT INTO media(root,name,modified,size,taken,video,place)
+                    VALUES (?,?,?,?,?,?,?) ON CONFLICT(root,name) DO UPDATE SET
                     modified=excluded.modified,size=excluded.size,
-                    taken=excluded.taken,video=excluded.video''',
-                           (str(root), str(path.relative_to(root)), *data))
+                    taken=excluded.taken,video=excluded.video,place=excluded.place''',
+                           (str(root), str(path.relative_to(root)), *metadata, json.dumps(place)))
             if i % 500 == 0:
                 report(i, '/', len(changed), flush=True)
                 db.commit()
-    rows = db.execute('''SELECT id,name,taken,video,fav FROM media
+    rows = db.execute('''SELECT id,name,taken,video,fav,place FROM media
         WHERE root=? ORDER BY taken DESC,name''', (str(root),))
     return {key: dict(id=key, name=Path(name).as_posix(), date=date,
-                      video=bool(video), fav=bool(fav))
-            for key, name, date, video, fav in rows if name in found}
+                      video=bool(video), fav=bool(fav),place=json.loads(place or 'null'))
+            for key, name, date, video, fav, place in rows if name in found}
 
 
 def preview(root, name, edge):
@@ -155,8 +165,8 @@ def server(root, catalog, items, transfer=None, smart=None):
             if route == 'home':
                 return self.reply(Path(__file__).with_name('gallery.html').read_bytes(),
                                   'text/html; charset=utf-8')
-            if route == 'archive.js':
-                return self.reply(Path(__file__).with_name('archive.js').read_bytes(),
+            if route in ('archive.js','albums.js'):
+                return self.reply(Path(__file__).with_name(route).read_bytes(),
                                   'text/javascript; charset=utf-8')
             if route == 'smart.js':
                 return self.reply(Path(__file__).with_name('smart.js').read_bytes(),

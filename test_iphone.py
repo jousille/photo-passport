@@ -1,0 +1,65 @@
+import tempfile
+import threading
+import unittest
+from pathlib import Path
+from iphone import Item, plan, copy_one, copy_set
+
+
+class FakePhone:
+    def listing(self, key, stop):
+        return [Item('a','IMG_1.HEIC',False,5),Item('b','IMG_1.MOV',False,5)]
+
+    def read(self, key, write):
+        write(b'ab')
+        write(b'cde')
+
+
+class ImportTests(unittest.TestCase):
+    def setUp(self):
+        tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(tmp.cleanup)
+        self.root = Path(tmp.name)
+        self.stop = threading.Event()
+        self.phone = FakePhone()
+
+    def test_pair(self):
+        files = plan(self.phone,[Item('dir','202605',True)],self.stop)
+        dest = copy_set(self.phone,files,self.root,self.stop,lambda msg:None)
+        for suffix in ('MOV','HEIC'):
+            self.assertEqual((dest/'202605'/('IMG_1.'+suffix)).read_bytes(),b'abcde')
+
+    def test_short_and_cancel(self):
+        for stopped in (False,True):
+            if stopped:
+                self.stop.set()
+            with self.assertRaises(OSError):
+                copy_one(self.phone,Item('a','a.jpg',False,8),self.root/'a.jpg',self.stop)
+            self.assertFalse(list(self.root.iterdir()))
+
+    def test_existing(self):
+        target = self.root/'a.jpg'
+        target.write_bytes(b'keep')
+        with self.assertRaises(FileExistsError):
+            copy_one(self.phone,Item('a','a.jpg',False,5),target,self.stop)
+        self.assertEqual(target.read_bytes(),b'keep')
+
+    def test_invalid(self):
+        for rows in ([Item('1','..',True)],[Item('1','abc.jpg',False),Item('2','ABC.jpg',False)]):
+            with self.assertRaises(ValueError):
+                plan(self.phone,rows,self.stop)
+
+    def test_read_only_review(self):
+        from io import BytesIO
+        from PIL import Image
+        from iphone import matches
+        def picture(level):
+            buf = BytesIO()
+            im = Image.linear_gradient('L').point(lambda x:min(x+level,255))
+            im.save(buf,format='PNG')
+            return buf.getvalue()
+        data = [picture(0),picture(0),picture(2)]
+        self.phone.read = lambda key,write:write(data[int(key)])
+        files = [(Item(str(i),f'{i}.png',False,len(b)),Path(f'{i}.png')) for i,b in enumerate(data)]
+        groups, skipped = matches(self.phone,files,self.stop,lambda msg:None)
+        self.assertEqual(skipped,0)
+        self.assertEqual(groups,[[[Path('0.png'),Path('1.png')]],[[Path('0.png'),Path('2.png')]]])

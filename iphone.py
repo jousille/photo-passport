@@ -1,0 +1,396 @@
+"""Read iPhone folders via WPD and verify local copies before opening the gallery."""
+from concurrent.futures import ThreadPoolExecutor
+import ctypes as c
+from datetime import datetime
+import hashlib
+import os
+from pathlib import Path, PureWindowsPath
+import re
+import shutil
+import threading
+from tkinter import filedialog, messagebox, ttk
+import tkinter as tk
+from typing import NamedTuple
+
+from PIL import Image
+from passport import MEDIA
+from transfer import digest, check_folder, identity
+
+FORMATS = MEDIA | {'.aae', '.dng'}
+HELP = 'Подключите iPhone по USB, разблокируйте и подтвердите доверие компьютеру. Нажмите «Обновить».'
+ROW = c.CFUNCTYPE(c.c_int, c.c_wchar_p, c.c_wchar_p, c.c_int, c.c_uint64)
+BLOCK = c.CFUNCTYPE(c.c_int, c.c_void_p, c.c_uint32)
+
+
+class Item(NamedTuple):
+    key: str
+    name: str
+    folder: bool
+    size: int = 0
+
+
+class Phone:
+    def __init__(self):
+        self.lib = c.WinDLL(str(Path(__file__).resolve().with_name('phone.dll')))
+        for name, args in [('devices',[ROW]), ('startPhone',[c.c_wchar_p]),
+                           ('children',[c.c_wchar_p,ROW]), ('readPhone',[c.c_wchar_p,BLOCK]),
+                           ('finishPhone',[])]:
+            fn = getattr(self.lib,name)
+            fn.argtypes = args
+            fn.restype = c.c_long
+
+    @staticmethod
+    def check(hr):
+        if hr < 0:
+            raise OSError(f'Ошибка связи с устройством (0x{hr & 0xffffffff:08X}). {HELP}')
+
+    def close(self):
+        self.lib.finishPhone()
+
+    def listing(self, key=None, stop=None):
+        rows = []
+        @ROW
+        def emit(uid, name, folder, size):
+            if stop and stop.is_set():
+                return 0
+            if folder or Path(name).suffix.lower() in FORMATS:
+                rows.append(Item(uid,name,bool(folder),size))
+            return 1
+        hr = self.lib.devices(emit) if key is None else self.lib.children(key,emit)
+        self.check(hr)
+        return sorted(rows,key=lambda row:(not row.folder,row.name.casefold()))
+
+    def connect(self, device):
+        self.check(self.lib.startPhone(device))
+
+    def read(self, key, write):
+        errors = []
+        @BLOCK
+        def receive(ptr, size):
+            try:
+                write(c.string_at(ptr,size))
+                return 1
+            except Exception as exc:
+                errors.append(exc)
+                return 0
+        hr = self.lib.readPhone(key, receive)
+        if errors:
+            raise errors[0]
+        self.check(hr)
+
+
+def component(name):
+    name = re.sub(r'[\\/:*?"<>|\x00-\x1f]', '_', name).strip(' .')
+    if not name or PureWindowsPath(name).is_reserved():
+        raise ValueError('Недопустимое имя файла на устройстве.')
+    return name
+
+
+def plan(phone, selected, stop):
+    files, seen, names = [], set(), set()
+
+    def visit(rows, parent):
+        for row in rows:
+            if stop.is_set():
+                raise InterruptedError()
+            path = parent / component(row.name)
+            if row.key in seen or str(path).casefold() in names:
+                raise ValueError(f'Повторяется путь или объект на телефоне – {path}')
+            seen.add(row.key)
+            names.add(str(path).casefold())
+            if row.folder:
+                visit(phone.listing(row.key,stop),path)
+            else:
+                files.append((row,path))
+    visit(selected,Path())
+    if not files:
+        raise ValueError('В выбранных папках нет доступных фото и видео. '+HELP)
+    return files
+
+
+def copy_one(phone, row, target, stop):
+    h = hashlib.sha256()
+    tmp = target.with_name(target.name+'.part')
+    with tmp.open('xb') as out:
+        try:
+            def write(data):
+                if stop.is_set():
+                    raise InterruptedError()
+                out.write(data)
+                h.update(data)
+            phone.read(row.key,write)
+            if not out.tell() or (row.size and out.tell()!=row.size):
+                raise IOError(f'Размер копии не совпадает – {row.name}')
+            out.flush()
+            os.fsync(out.fileno())
+            out.close()
+            if digest(tmp)!=h.digest():
+                raise IOError(f'Ошибка проверки копии – {row.name}')
+            if stop.is_set():
+                raise InterruptedError()
+            if target.exists():
+                raise FileExistsError(target)
+            tmp.rename(target)  # Windows refuses an existing destination.
+        except Exception:
+            out.close()
+            tmp.unlink(missing_ok=True)
+            raise
+
+
+def copy_set(phone, files, base, stop, progress):
+    base = base.resolve(strict=True)
+    if shutil.disk_usage(base).free < sum(row.size for row,_ in files):
+        raise OSError('Недостаточно места на диске.')
+    root = base / datetime.now().strftime('iPhone_%Y-%m-%d_%H-%M-%S')
+    root.mkdir()
+    token = identity(root)
+    count = 0
+    try:
+        for row,path in files:
+            if stop.is_set():
+                raise InterruptedError()
+            check_folder(root,token)
+            target = root/path
+            if not target.resolve().is_relative_to(root):
+                raise ValueError('Неверный путь для копирования.')
+            target.parent.mkdir(parents=True,exist_ok=True)
+            progress(f'Копируем {count+1} из {len(files)} · {row.name}')
+            copy_one(phone,row,target,stop)
+            count += 1
+    except Exception as exc:
+        reason = 'Остановлено' if stop.is_set() else str(exc)
+        raise RuntimeError(f'{reason}\nПроверено файлов – {count} из {len(files)}.\n{root}') from exc
+    return root
+
+
+def matches(phone, files, stop, progress):
+    from collections import defaultdict
+    from io import BytesIO
+    from cleanup import Similar, fingerprint
+    from passport import VIDEO
+
+    twins = defaultdict(list)
+    similar = Similar()
+    skipped = 0
+    limit = 64*1024*1024
+    for index,(row,path) in enumerate(files,1):
+        if stop.is_set():
+            raise InterruptedError()
+        suffix = path.suffix.lower()
+        if suffix=='.aae':
+            continue
+        progress(f'Проверяем {index} из {len(files)} · {row.name}')
+        h = hashlib.sha256()
+        count = 0
+        image = BytesIO() if suffix not in VIDEO and row.size<=limit else None
+
+        def write(data):
+            nonlocal count, image
+            if stop.is_set():
+                raise InterruptedError()
+            h.update(data)
+            count += len(data)
+            if count>limit:
+                image = None
+            if image is not None:
+                image.write(data)
+        phone.read(row.key,write)
+        if not count or (row.size and count!=row.size):
+            raise IOError(f'Не удалось прочитать полностью – {path}')
+        group = twins[h.digest()]
+        group.append(path)
+        if len(group)>1 or suffix in VIDEO:
+            continue
+        if image is None:
+            skipped += 1
+            continue
+        try:
+            image.seek(0)
+            _, features = fingerprint(image)
+        except (OSError,ValueError,SyntaxError,Image.DecompressionBombError):
+            features = None
+        if features:
+            similar.add(path,features)
+        else:
+            skipped += 1
+    return [[g for g in groups if len(g)>1] for groups in
+            (twins.values(),similar.groups.values())], skipped
+
+
+def report(win, result):
+    groups, skipped = result
+    dialog = tk.Toplevel(win)
+    dialog.title('Проверка iPhone · Только чтение')
+    dialog.transient(win)
+    dialog.grab_set()
+    from tkinter.scrolledtext import ScrolledText
+    text = ScrolledText(dialog,width=72,height=26,padx=12,pady=12,wrap='word')
+    text.pack(fill='both',expand=True)
+    text.insert('end',f'Точные совпадения · {len(groups[0])} групп\nПохожие кадры · {len(groups[1])} групп\n'
+                f'Без визуального сравнения · {skipped} уникальных изображений\n'
+                'Видео сравниваются только по содержимому файла. Компоненты Live Photos проверяются отдельно. '
+                'Похожие кадры могут отличаться. Ничего не удалено.\n')
+    for title, section in zip(('Точные совпадения','Похожие кадры'),groups):
+        for n,group in enumerate(section,1):
+            text.insert('end',f'\n{title} · {n}\n'+'\n'.join(map(str,group))+'\n')
+    text.config(state='disabled')
+    def dismiss():
+        dialog.destroy()
+        win.grab_set()
+    dialog.protocol('WM_DELETE_WINDOW',dismiss)
+    ttk.Button(dialog,text='Закрыть',command=dismiss).pack(pady=8)
+
+
+def import_window(parent, opened):
+    try:
+        phone = Phone()
+    except OSError as exc:
+        messagebox.showerror('Импорт с iPhone',f'Не удалось загрузить phone.dll. Распакуйте сборку целиком.\n{exc}',parent=parent)
+        return
+    win = tk.Toplevel(parent)
+    win.title('Photo Passport · Импорт с iPhone')
+    win.geometry('600x535')
+    win.minsize(530,460)
+    win.transient(parent)
+    win.grab_set()
+    worker = ThreadPoolExecutor(max_workers=1)
+    stop = threading.Event()
+    path, rows = [], []
+    state = {'busy': False, 'progress': ''}
+    title = tk.StringVar()
+    status = tk.StringVar()
+    top = ttk.Frame(win,padding=12)
+    top.pack(fill='x')
+    ttk.Label(win,textvariable=title,wraplength=500).pack()
+    bottom = ttk.Frame(win,padding=12)
+    bottom.pack(side='bottom',fill='x')
+    ttk.Label(win,textvariable=status,wraplength=490,justify='center').pack(side='bottom',pady=6)
+    box = ttk.Frame(win,padding=12)
+    box.pack(fill='both',expand=True)
+    view = tk.Listbox(box,selectmode='extended',exportselection=False,activestyle='none')
+    scroll = ttk.Scrollbar(box,command=view.yview)
+    view.config(yscrollcommand=scroll.set)
+    scroll.pack(side='right',fill='y')
+    view.pack(fill='both',expand=True)
+
+    def close():
+        if state['busy']:
+            cancel()
+            return
+        worker.submit(phone.close)
+        worker.shutdown(wait=False)
+        win.destroy()
+
+    def cancel():
+        stop.set()
+        status.set('Останавливаем после ответа устройства…')
+
+    def run(label, task, done):
+        if state['busy']:
+            return
+        state.update(busy=True,progress=label)
+        stop.clear()
+        for btn in controls:
+            btn.config(state='disabled')
+        halt.config(state='normal')
+        future = worker.submit(task)
+
+        def poll():
+            if not future.done():
+                if not stop.is_set():
+                    status.set(state['progress'])
+                win.after(100,poll)
+                return
+            state['busy'] = False
+            for btn in controls:
+                btn.config(state='normal')
+            halt.config(state='disabled')
+            try:
+                result = future.result()
+            except Exception as exc:
+                status.set('Остановлено.' if stop.is_set() else HELP)
+                if not stop.is_set() or isinstance(exc,RuntimeError):
+                    messagebox.showinfo('Импорт с iPhone',str(exc),parent=win)
+                return
+            done(result)
+        poll()
+
+    def load(new):
+        if state['busy']:
+            return
+        path[:] = new
+        rows.clear()
+        view.delete(0,'end')
+        title.set('  ›  '.join(x.name for x in path) or 'Подключённые устройства')
+        def fetch():
+            if not new:
+                return phone.listing(stop=stop)
+            if len(new)==1:
+                phone.connect(new[0].key)
+            return phone.listing(new[-1].key if len(new)>1 else 'DEVICE',stop)
+        def show(items):
+            rows.extend(items)
+            for row in items:
+                view.insert('end',('▸  ' if row.folder else '     ')+row.name)
+            status.set(('Двойной щелчок открывает папку. Выделите папки или файлы для копирования. Оригиналы останутся на телефоне.'
+                        if new else 'Дважды нажмите на свой iPhone.') if rows else 'Список пуст. '+HELP)
+        run('Читаем список…',fetch,show)
+
+    def enter(event=None):
+        selected = view.curselection()
+        if not state['busy'] and len(selected)==1 and rows[selected[0]].folder:
+            load(path+[rows[selected[0]]])
+
+    def copy(review=False):
+        selected = [rows[i] for i in view.curselection()]
+        if not path:
+            enter()
+            return
+        if not selected:
+            status.set('Сначала выделите файлы или папки.')
+            return
+        stems = {Path(x.name).stem.casefold() for x in selected if not x.folder}
+        selected = [x for x in rows if (x.folder and x in selected) or
+                    (not x.folder and Path(x.name).stem.casefold() in stems)]
+        def confirm(files):
+            total = sum(x.size for x,_ in files)
+            size = f'{total/1024**3:.2f} ГБ' if all(x.size for x,_ in files) else 'размер уточняется'
+            status.set(f'Выбрано файлов – {len(files)} · {size}')
+            if review:
+                if messagebox.askokcancel('Поиск дублей и похожих',
+                        f'Прочитать по USB {len(files)} файлов ({size})? Это может занять много времени. '
+                        'Копии на диск не записываются. Удаление отключено.',parent=win):
+                    def show_report(result):
+                        status.set('Проверка завершена. Файлы на телефоне не изменены.')
+                        report(win,result)
+                    run('Сравниваем…',lambda:matches(phone,files,stop,
+                        lambda msg:state.update(progress=msg)),show_report)
+                return
+            dest = filedialog.askdirectory(parent=win,title='Куда скопировать с iPhone?',mustexist=True)
+            if not dest or not messagebox.askokcancel('Импорт с iPhone',
+                    f'Скопировать {len(files)} файлов ({size}) в новую папку внутри {dest}?\n'
+                    'Включены одноимённые компоненты Live Photos и файлы правок. На телефоне всё останется.',parent=win):
+                return
+            def complete(root):
+                close()
+                messagebox.showinfo('Импорт завершён',f'Проверено файлов – {len(files)}.\n{root}',parent=parent)
+                opened(root)
+            run('Начинаем копирование…',lambda:copy_set(phone,files,Path(dest),stop,
+                lambda msg:state.update(progress=msg)),complete)
+        run('Считаем файлы…',lambda:plan(phone,selected,stop),confirm)
+
+    def button(frame,label,action):
+        btn = ttk.Button(frame,text=label,command=action)
+        btn.pack(side='left',padx=3)
+        return btn
+    controls = [button(top,'Назад',lambda:load(path[:-1])),
+                button(top,'Обновить',lambda:load(path[:])),
+                button(top,'Устройства',lambda:load([])),
+                button(top,'Найти дубли и похожие',lambda:copy(True)),
+                button(bottom,'Выбрать все',lambda:view.selection_set(0,'end')),
+                button(bottom,'Скопировать на диск…',copy)]
+    halt = button(bottom,'Стоп',cancel)
+    view.bind('<Double-Button-1>',enter)
+    view.bind('<Return>',enter)
+    win.protocol('WM_DELETE_WINDOW',close)
+    load([])

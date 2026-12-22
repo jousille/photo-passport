@@ -34,6 +34,9 @@ def open_gallery(root, catalog, picker):
 
 
 def smoke():
+    if sys.platform == "win32":
+        from iphone import Phone
+        Phone()
     import pillow_heif
     from places import gazetteer
     assert gazetteer().place(43.25,76.95)['country']=='KZ'
@@ -58,8 +61,8 @@ def main():
     window = tk.Tk()
     window.title('Photo Passport')
     window.configure(bg='#fcfaf7')
-    window.geometry('530x350')
-    window.minsize(470,330)
+    window.geometry('530x390')
+    window.minsize(470,365)
     events = queue.Queue()
     current = None
     scanning = False
@@ -86,13 +89,14 @@ def main():
         if current:
             webbrowser.open(current[0].url)
 
-    def choose():
+    def choose(folder=None):
         nonlocal scanning
-        folder=filedialog.askdirectory(parent=window,title='Photo Passport · Папка с фото',mustexist=True)
+        folder=folder or filedialog.askdirectory(parent=window,title='Photo Passport · Папка с фото',mustexist=True)
         if not folder:
             return
         scanning=True
         select.config(state='disabled')
+        phone.pack_forget()
         progress.start()
         status.set('Читаем каталог. Для большого архива это может занять несколько минут.')
         threading.Thread(target=worker,args=(Path(folder),),daemon=True).start()
@@ -121,6 +125,8 @@ def main():
                 browse()
             else:
                 select.config(state='normal')
+                if sys.platform=='win32':
+                    phone.pack(pady=5)
                 status.set('Не удалось открыть папку.')
                 messagebox.showerror('Photo Passport',data,parent=window)
         window.after(100,poll)
@@ -140,6 +146,13 @@ def main():
 
     select=ttk.Button(window,text='Выбрать папку с фото',command=choose)
     select.pack(pady=5)
+    def usb():
+        from iphone import import_window
+        import_window(window,choose)
+
+    phone=ttk.Button(window,text='Импорт с iPhone',command=usb)
+    if sys.platform=='win32':
+        phone.pack(pady=5)
     launch=ttk.Button(window,text='Открыть галерею в браузере',command=browse)
     ttk.Button(window,text='Завершить работу',command=close).pack(side='bottom',pady=22)
     window.protocol('WM_DELETE_WINDOW',close)

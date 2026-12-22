@@ -15,6 +15,7 @@ import webbrowser
 
 from PIL import Image, ImageOps
 from transfer import Transfer
+from editor import Editor
 from cleanup import Cleanup
 from smart import Smart
 from places import coordinates, gazetteer, mapped_place
@@ -131,7 +132,8 @@ def preview(root, name, edge):
         return out.getvalue()
 
 
-def server(root, catalog, items, transfer=None, smart=None):
+def server(root, catalog, items, transfer=None, smart=None, editor=None):
+    editor = editor or Editor(root,catalog,items)
     smart = smart or Smart(root, catalog, items)
     transfer = transfer or Transfer(root, MEDIA, dates={
         row['name']: row['date'] for row in items.values() if row['date']})
@@ -167,7 +169,7 @@ def server(root, catalog, items, transfer=None, smart=None):
                                   'text/html; charset=utf-8')
             if route == 'earth.svg':
                 return self.reply(Path(__file__).with_name(route).read_bytes(), 'image/svg+xml')
-            if route in ('archive.js','albums.js','memories.js','travel.js'):
+            if route in ('editor.js','archive.js','albums.js','memories.js','travel.js'):
                 return self.reply(Path(__file__).with_name(route).read_bytes(),
                                   'text/javascript; charset=utf-8')
             if route == 'smart.js':
@@ -187,6 +189,13 @@ def server(root, catalog, items, transfer=None, smart=None):
                     data = json.dumps(list(items.values()), ensure_ascii=False).encode()
                 return self.reply(data)
             kind, _, key = route.partition('/')
+            if kind=='source' and key.isdecimal():
+                try:
+                    with LIMIT:
+                        data = editor.source(int(key))
+                except Exception:
+                    return self.send_error(404)
+                return self.reply(data,'image/png')
             if kind in ('thumb', 'large') and key.isdecimal() and int(key) in items:
                 try:
                     data = preview(root, items[int(key)]['name'], 480 if kind == 'thumb' else 1800)
@@ -197,6 +206,15 @@ def server(root, catalog, items, transfer=None, smart=None):
 
         def do_POST(self):
             kind, _, key = self.route().partition('/')
+            if kind == 'editor' and self.headers.get('Origin') == 'http://' + self.server.host:
+                try:
+                    length = int(self.headers.get('Content-Length',0))
+                    if not 0 < length <= (128*1024*1024 if key=='write' else 2_000_000):
+                        raise ValueError('Превышен размер запроса')
+                    result = editor.action(key,self.rfile.read(length),self.headers)
+                except Exception as exc:
+                    result = dict(error=str(exc))
+                return self.reply(json.dumps(result).encode())
             if kind == 'smart' and self.headers.get('Origin') == 'http://' + self.server.host:
                 try:
                     length = int(self.headers.get('Content-Length',0))

@@ -9,6 +9,7 @@ from playwright.sync_api import sync_playwright, expect
 
 from passport import scan, server, MEDIA
 from transfer import Transfer
+from editor import Editor
 from smart import Smart
 from test_smart import FixtureEngine
 
@@ -118,7 +119,10 @@ with TemporaryDirectory() as tmp, sync_playwright() as playwright:
     review = scan(check_root, db)
     db.close()
     ai=Smart(check_root, catalog, review, FixtureEngine)
-    with server(check_root, catalog, review, smart=ai) as http:
+    output = check_root.parent/'exports'
+    output.mkdir()
+    editor=Editor(check_root,catalog,review,lambda:output)
+    with server(check_root, catalog, review, smart=ai,editor=editor) as http:
         Thread(target=http.serve_forever, daemon=True).start()
         try:
             browser = playwright.chromium.launch()
@@ -158,6 +162,33 @@ with TemporaryDirectory() as tmp, sync_playwright() as playwright:
             expect(page.locator('#grid figure')).to_have_count(1)
             page.click('#back')
             expect(page.locator('#grid .group')).to_have_count(2)
+            page.click('[data-view="photo"]')
+            page.locator('#grid .tile').first.click()
+            page.click('#editOne')
+            expect(page.locator('#exportEdit')).to_be_enabled()
+            page.select_option('#looks','0')
+            expect(page.locator('#ed-contrast')).to_have_value('12')
+            page.click('#savePanel summary')
+            page.fill('#lookName','Моя версия')
+            page.click('#newVersion')
+            expect(page.locator('#studioStatus')).to_contain_text('Сохранено')
+            page.click('#newPreset')
+            expect(page.locator('#looks option')).to_have_count(5)
+            page.click('#exitStudio')
+            page.keyboard.press('Escape')
+            page.click('#studioMode')
+            page.click('#pickPage')
+            page.click('#editSelection')
+            expect(page.locator('#exportEdit')).to_be_enabled()
+            page.select_option('#looks',label='Моя версия')
+            page.click('#adjustments details:first-of-type summary')
+            page.select_option('#ratio','4:5')
+            page.click('#exportEdit')
+            expect(page.locator('#studioStatus')).to_contain_text('Сохранено 2 из 2', timeout=20000)
+            assert len(list(output.glob('*.jpg')))==2
+            for copy in output.glob('*.jpg'):
+                with Image.open(copy) as jpeg:
+                    assert jpeg.size==(80,100)
             assert len(list(check_root.iterdir())) == 2
             browser.close()
         finally:

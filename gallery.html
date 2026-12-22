@@ -112,6 +112,29 @@ aside{overflow:auto}
 #mapTools button,#nearby button{background:var(--side);padding:8px 14px}
 #mapTools span{font-size:12px;color:var(--muted)}
 #albumInfo:not(:empty){margin-bottom:16px}
+#studio{width:min(1220px,96vw);max-width:96vw;padding:20px;text-align:left}
+#studio h2{font:30px Georgia,serif;margin:0}
+#workspace{display:grid;grid-template-columns:minmax(0,1fr) 345px;gap:24px;margin:14px 0}
+#studio fieldset{border:0;margin:0;min-width:0;max-height:65vh;overflow:auto;padding:12px;background:var(--side);border-radius:16px}
+#studio label{display:flex;align-items:center;justify-content:space-between;gap:6px;font-size:14px;padding:6px 0}
+#studio input[type=range]{padding:0;accent-color:var(--accent);width:44%;background:none;cursor:pointer}
+#studio output{width:34px;text-align:right;font-variant-numeric:tabular-nums}
+#studio select,#lookName{max-width:58%;background:var(--bg);color:var(--ink);border:none;padding:8px;border-radius:8px}
+#lookName{max-width:100%;margin:10px 0}
+#studio summary{padding:9px 0;cursor:pointer;color:var(--accent)}
+#studio footer{margin-top:12px}
+#exportEdit,#editSelection,#editOne{background:var(--rose);color:var(--ink)}
+#studioStatus{font-size:14px;color:var(--accent);white-space:pre-line;max-height:12vh;overflow:auto}
+.proof{text-align:center;align-self:center;min-width:0}
+#stage{position:relative;background:var(--side);border-radius:12px;overflow:hidden;height:48vh}
+#stage canvas{width:100%;height:100%;object-fit:contain;position:absolute;inset:0}
+#studio #split{justify-content:center;gap:12px;color:var(--muted)}
+#studio #compare{width:72%}
+#photoName{color:var(--muted);font-size:13px}
+#selection{background:var(--side);padding:6px;border-radius:10px;margin-bottom:16px}
+.batchPick{position:absolute;left:8px;top:8px;border-radius:50%;background:var(--bg);padding:0;width:34px;height:34px;border:2px solid var(--accent)}
+.batchPick[aria-pressed=true]{background:var(--accent);color:var(--bg)}
+@media(max-width:830px){#workspace{grid-template-columns:1fr;gap:10px}#stage{height:32vh}#studio fieldset{max-height:37vh}#studio{padding:10px}}
 </style>
 <aside>
 <div class="brand">Photo <i>Passport</i></div>
@@ -127,6 +150,7 @@ aside{overflow:auto}
 <button data-view="video"><span>▷</span>Видео</button>
 <button data-view="fav"><span>♡</span>Избранное</button>
 <button data-view="unknown"><span>?</span>Без даты</button>
+<button id="studioMode"><span>◩</span>Фоторедактор</button>
 <button id="openSmart"><span>✧</span>Умный поиск</button>
 <button id="openClean"><span>◫</span>Очистка</button>
 <button id="openTransfer"><span>⇩</span>Копия на диск</button>
@@ -141,10 +165,12 @@ aside{overflow:auto}
 <div id="nearby"></div>
 <div id="mapTools"><button id="zoomIn" aria-label="Приблизить">+</button><button id="zoomOut" aria-label="Отдалить">−</button><button id="resetMap">Весь мир</button>
 <span>Числа показывают количество фото. Места приблизительные. Natural Earth · GeoNames</span></div>
+</div><div id="selection" hidden>
+<button id="editSelection">Обработать</button><button id="pickPage">Выбрать страницу</button><button id="clearBatch">Снять выбор</button><button id="endBatch">Выйти из выбора</button>
 </div><div id="grid"></div>
 <footer><button id="prev">← Назад</button><div id="page"></div><button id="next">Далее →</button></footer>
 </main>
-<dialog><div id="picture"></div><p></p><button id="earlier">←</button><button id="pick">♡</button><button id="later">→</button>
+<dialog><div id="picture"></div><p></p><button id="earlier">←</button><button id="pick">♡</button><button id="editOne">Редактировать</button><button id="later">→</button>
 <button onclick="this.closest('dialog').close()">Закрыть</button></dialog>
 <dialog id="transfer">
 <h2>Копия на диск</h2>
@@ -194,6 +220,38 @@ aside{overflow:auto}
 <form><input id="faceName" maxlength="64" placeholder="Имя" aria-label="Имя человека">
 <button type="submit">Сохранить</button><button type="button" id="separateFace">Выделить отдельно</button>
 <button type="button" onclick="this.closest('dialog').close()">Отмена</button></form></dialog>
+<dialog id="studio">
+<header><h2>Фоторедактор</h2><button id="exitStudio">Закрыть</button></header>
+<div id="workspace">
+<div class="proof">
+<div id="stage"><canvas id="original"></canvas><canvas id="adjusted"></canvas></div>
+<label id="split">До <input type="range" id="compare" value="50" min="0" max="100" aria-label="До и после"> После</label>
+<div><button id="older">←</button><span id="photoCounter"></span><button id="newer">→</button></div>
+<div id="photoName"></div>
+<p id="studioStatus" role="status"></p>
+</div>
+<fieldset id="adjustments">
+<label>Пресеты <select id="looks"></select></label>
+<label>Версии снимка <select id="versions"></select></label>
+<div id="sliders"></div>
+<details><summary>Кадрирование и поворот</summary>
+<label>Пропорции <select id="ratio"><option value="0">Исходные</option><option>1:1</option><option>4:5</option><option>3:4</option><option>9:16</option><option>16:9</option><option>3:2</option></select></label>
+<label>Поворот <select id="turn"><option value="0">0°</option><option value="1">90°</option><option value="2">180°</option><option value="3">270°</option></select></label>
+<div id="framing"></div>
+</details>
+<button id="undoEdit">Отменить</button><button id="resetEdit">Сбросить</button>
+<details id="savePanel"><summary>Сохранить настройки</summary>
+<input id="lookName" maxlength="64" placeholder="Название" aria-label="Название">
+<button id="newPreset">Как пресет</button><button id="newVersion">Как версию фото</button>
+<button id="removeEdit">Удалить выбранные настройки</button>
+</details>
+<label>Длинная сторона <select id="edge"><option value="0">Без уменьшения</option><option>3840</option><option>2048</option><option>1350</option><option>1080</option></select></label>
+<label>Качество JPEG <select id="quality"><option>95</option><option>100</option><option>90</option><option>80</option></select></label>
+</fieldset>
+</div>
+<footer><span id="editNote">Настройки применятся ко всем выбранным фото.</span>
+<button id="exportEdit">Экспорт JPEG</button><button id="stopEdit" hidden>Остановить после кадра</button></footer>
+</dialog>
 <script src="archive.js"></script><script src="albums.js"></script><script src="memories.js"></script>
 <script>
 const $=s=>document.querySelector(s), grid=$('#grid'), dlg=$('dialog')
@@ -231,6 +289,7 @@ function show(index){
   const x=current[index]
   if(!x)return
   selected=index
+  $('#editOne').hidden=x.video
   preview($('#picture'),x,true)
   $('dialog p').textContent=x.name+' · '+human(x.stamp)+(x.date?' · EXIF':x.stamp?' · по папке':'')
   $('#earlier').disabled=index===0
@@ -258,6 +317,7 @@ function fileCard(x,index){
   star.textContent=x.fav?'♥':'♡'
   star.setAttribute('aria-pressed',x.fav)
   star.onclick=()=>favorite(x,star)
+  if(batchMode&&!x.video)attachPick(card,x)
   if(view==='portraits'&&opened)faceActions(card,opened.faces.get(x.id))
   return card
 }
@@ -334,7 +394,7 @@ $('#theme').onclick=()=>document.body.classList.toggle('dark')
 $('input').oninput=()=>{page=0;opened=null;if(view==='travel')resetMap();render()}
 $('#prev').onclick=()=>{page--;render();scrollTo(0,0)}
 $('#next').onclick=()=>{page++;render();scrollTo(0,0)}
-</script><script src="travel.js"></script><script>
+</script><script src="travel.js"></script><script src="editor.js"></script><script>
 fetch('items').then(r=>r.json()).then(data=>{
   items=data.map(describe).sort((a,b)=>(b.date||b.stamp).localeCompare(a.date||a.stamp))
   render()

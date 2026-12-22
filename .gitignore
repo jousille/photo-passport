@@ -9,3 +9,6 @@ dist/
 smoke-*.txt
 PhotoPassport-Mac.zip
 phone.dll
+
+scenes.onnx
+prompts.npy

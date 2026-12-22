@@ -45,6 +45,8 @@ def smoke():
         root = base/'Проверка'
         root.mkdir()
         Image.new('RGB',(120,90),'red').save(root/'1.jpg')
+        from scene_model import Classifier
+        assert Classifier().predict(root/'1.jpg')
         http, _, _, count = open_gallery(root,base/'test.db',lambda: '')
         try:
             assert count==1

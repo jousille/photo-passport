@@ -63,3 +63,26 @@ class ImportTests(unittest.TestCase):
         groups, skipped = matches(self.phone,files,self.stop,lambda msg:None)
         self.assertEqual(skipped,0)
         self.assertEqual(groups,[[[Path('0.png'),Path('1.png')]],[[Path('0.png'),Path('2.png')]]])
+
+    def test_phone_removal(self):
+        import hashlib
+        from iphone import remove_duplicate
+        keep = Item('1','IMG_1.HEIC',False,5,'DCIM',True)
+        drop = Item('2','IMG_2.HEIC',False,5,'DCIM',True)
+        rows = [keep,drop]
+        self.phone.listing = lambda key,stop=None:rows
+        self.phone.erase = lambda key:rows.remove(next(x for x in rows if x.key==key))
+        checksum = hashlib.sha256(b'abcde').digest()
+        for bad in [keep,drop._replace(allowed=False),drop._replace(folder=True)]:
+            with self.assertRaises(ValueError):
+                remove_duplicate(self.phone,keep,bad,checksum,self.stop)
+        for name in ['IMG_2.MOV','IMG_2.AAE','IMG_E2.HEIC']:
+            rows.append(Item('3',name,False,5,'DCIM',True))
+            with self.assertRaises(ValueError):
+                remove_duplicate(self.phone,keep,drop,checksum,self.stop)
+            rows.pop()
+        with self.assertRaises(ValueError):
+            remove_duplicate(self.phone,keep,drop,b'changed',self.stop)
+        self.assertEqual(rows,[keep,drop])
+        remove_duplicate(self.phone,keep,drop,checksum,self.stop)
+        self.assertEqual(rows,[keep])

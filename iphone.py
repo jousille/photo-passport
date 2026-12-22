@@ -18,7 +18,7 @@ from transfer import digest, check_folder, identity
 
 FORMATS = MEDIA | {'.aae', '.dng'}
 HELP = 'Подключите iPhone по USB, разблокируйте и подтвердите доверие компьютеру. Нажмите «Обновить».'
-ROW = c.CFUNCTYPE(c.c_int, c.c_wchar_p, c.c_wchar_p, c.c_int, c.c_uint64)
+ROW = c.CFUNCTYPE(c.c_int, c.c_wchar_p, c.c_wchar_p, c.c_int, c.c_uint64, c.c_int)
 BLOCK = c.CFUNCTYPE(c.c_int, c.c_void_p, c.c_uint32)
 
 
@@ -27,12 +27,14 @@ class Item(NamedTuple):
     name: str
     folder: bool
     size: int = 0
+    parent: str = ''
+    allowed: bool = False
 
 
 class Phone:
     def __init__(self):
         self.lib = c.WinDLL(str(Path(__file__).resolve().with_name('phone.dll')))
-        for name, args in [('devices',[ROW]), ('startPhone',[c.c_wchar_p]),
+        for name, args in [('devices',[ROW]), ('startPhone',[c.c_wchar_p,c.c_int]), ('removePhoto',[c.c_wchar_p]),
                            ('children',[c.c_wchar_p,ROW]), ('readPhone',[c.c_wchar_p,BLOCK]),
                            ('finishPhone',[])]:
             fn = getattr(self.lib,name)
@@ -50,18 +52,22 @@ class Phone:
     def listing(self, key=None, stop=None):
         rows = []
         @ROW
-        def emit(uid, name, folder, size):
+        def emit(uid, name, folder, size, allowed):
             if stop and stop.is_set():
                 return 0
             if folder or Path(name).suffix.lower() in FORMATS:
-                rows.append(Item(uid,name,bool(folder),size))
+                rows.append(Item(uid,name,bool(folder),size,key or "",bool(allowed)))
             return 1
         hr = self.lib.devices(emit) if key is None else self.lib.children(key,emit)
         self.check(hr)
         return sorted(rows,key=lambda row:(not row.folder,row.name.casefold()))
 
-    def connect(self, device):
-        self.check(self.lib.startPhone(device))
+    def connect(self, device, writable=False):
+        self.check(self.lib.startPhone(device,writable))
+
+    def erase(self, key):
+        if self.lib.removePhoto(key)!=0:
+            raise OSError('Удаление не подтверждено. Проверьте телефон и обновите список.')
 
     def read(self, key, write):
         errors = []
@@ -163,7 +169,44 @@ def copy_set(phone, files, base, stop, progress):
     return root
 
 
-def matches(phone, files, stop, progress):
+def component_key(row):
+    return row.parent, re.sub(r'^img_e(?=\d)', 'img_', Path(row.name).stem.casefold())
+
+
+def standalone(row, peers):
+    return (row.size>0 and not row.folder and row.parent and
+            Path(row.name).suffix.lower() in {'.jpg','.jpeg','.heic','.heif','.png'} and
+            [x for x in peers if component_key(x)==component_key(row)]==[row])
+
+
+def remove_duplicate(phone, keep, drop, checksum, stop):
+    if (not drop.allowed or keep.key==drop.key or not checksum or keep.size!=drop.size or
+            Path(keep.name).suffix.lower()!=Path(drop.name).suffix.lower()):
+        raise ValueError('Удаление запрещено.')
+    for row in (drop,keep):
+        peers = phone.listing(row.parent,stop)
+        if not standalone(row,peers):
+            raise ValueError('Есть связанные файлы или список изменился. Повторите проверку.')
+        h = hashlib.sha256()
+        count = 0
+
+        def write(block):
+            nonlocal count
+            if stop.is_set():
+                raise InterruptedError()
+            count += len(block)
+            h.update(block)
+        phone.read(row.key,write)
+        if count!=row.size or h.digest()!=checksum:
+            raise ValueError('Снимки изменились. Удаление отменено.')
+    if stop.is_set():
+        raise InterruptedError()
+    phone.erase(drop.key)
+    if any(x.key==drop.key for x in phone.listing(drop.parent)):
+        raise ValueError('Устройство не подтвердило удаление. Обновите список.')
+
+
+def matches(phone, files, stop, progress, checks=None):
     from collections import defaultdict
     from io import BytesIO
     from cleanup import Similar, fingerprint
@@ -172,6 +215,7 @@ def matches(phone, files, stop, progress):
     twins = defaultdict(list)
     similar = Similar()
     skipped = 0
+    decoded = set()
     limit = 64*1024*1024
     for index,(row,path) in enumerate(files,1):
         if stop.is_set():
@@ -197,6 +241,8 @@ def matches(phone, files, stop, progress):
         phone.read(row.key,write)
         if not count or (row.size and count!=row.size):
             raise IOError(f'Не удалось прочитать полностью – {path}')
+        if checks is not None:
+            checks[path] = h.digest()
         group = twins[h.digest()]
         group.append(path)
         if len(group)>1 or suffix in VIDEO:
@@ -207,20 +253,25 @@ def matches(phone, files, stop, progress):
         try:
             image.seek(0)
             _, features = fingerprint(image)
+            decoded.add(h.digest())
         except (OSError,ValueError,SyntaxError,Image.DecompressionBombError):
             features = None
         if features:
             similar.add(path,features)
         else:
             skipped += 1
+    if checks is not None:
+        for path in list(checks):
+            if checks[path] not in decoded:
+                del checks[path]
     return [[g for g in groups if len(g)>1] for groups in
             (twins.values(),similar.groups.values())], skipped
 
 
-def report(win, result):
+def report(win, result, files, checks, erase):
     groups, skipped = result
     dialog = tk.Toplevel(win)
-    dialog.title('Проверка iPhone · Только чтение')
+    dialog.title('Проверка iPhone · Результаты')
     dialog.transient(win)
     dialog.grab_set()
     from tkinter.scrolledtext import ScrolledText
@@ -237,6 +288,41 @@ def report(win, result):
     def dismiss():
         dialog.destroy()
         win.grab_set()
+    if erase and groups[0]:
+        lookup = dict((p,row) for row,p in files)
+        from collections import defaultdict
+        peers = defaultdict(list)
+        for row,_ in files:
+            peers[component_key(row)].append(row)
+        options = []
+        for group in groups[0]:
+            for candidate in group[1:]:
+                row = lookup[candidate]
+                keep = lookup[group[0]]
+                if (row.allowed and candidate in checks and keep.size==row.size and
+                        candidate.suffix.lower()==group[0].suffix.lower() and
+                        standalone(row,peers[component_key(row)]) and
+                        standalone(keep,peers[component_key(keep)])):
+                    options.append((group[0],candidate))
+        if options:
+            ttk.Label(dialog,text='Выберите одну точную копию. Первый снимок группы останется.').pack()
+            choices = ttk.Combobox(dialog,state='readonly',width=65,values=[str(b) for a,b in options])
+            choices.pack(pady=5)
+            def request():
+                if choices.current()<0:
+                    return
+                a,b = options[choices.current()]
+                if messagebox.askyesno('Удалить с устройства?',
+                        f'Оставить – {a}\nУдалить – {b}\n\n'
+                        'Проверьте резервную копию. Удаление может быть необратимым. '
+                        'При включённых «Фото iCloud» оно затронет и другие устройства. '
+                        'Избранное, альбомы и скрытые связи Live Photos по USB проверить нельзя. Продолжить?',
+                        parent=dialog,default='no',icon='warning'):
+                    dismiss()
+                    erase(lookup[a],lookup[b],checks[b])
+            ttk.Button(dialog,text='Удалить одну копию с телефона…',command=request).pack()
+        else:
+            ttk.Label(dialog,text='Нет отдельных снимков с подтверждённым разрешением на удаление.').pack()
     dialog.protocol('WM_DELETE_WINDOW',dismiss)
     ttk.Button(dialog,text='Закрыть',command=dismiss).pack(pady=8)
 
@@ -244,7 +330,7 @@ def report(win, result):
 def import_window(parent, opened):
     try:
         phone = Phone()
-    except OSError as exc:
+    except (AttributeError,OSError) as exc:
         messagebox.showerror('Импорт с iPhone',f'Не удалось загрузить phone.dll. Распакуйте сборку целиком.\n{exc}',parent=parent)
         return
     win = tk.Toplevel(parent)
@@ -261,6 +347,10 @@ def import_window(parent, opened):
     status = tk.StringVar()
     top = ttk.Frame(win,padding=12)
     top.pack(fill='x')
+    writable = tk.BooleanVar(value=False)
+    access = ttk.Checkbutton(win,text='Запросить право удаления точных дублей при подключении',
+                             variable=writable)
+    access.pack()
     ttk.Label(win,textvariable=title,wraplength=500).pack()
     bottom = ttk.Frame(win,padding=12)
     bottom.pack(side='bottom',fill='x')
@@ -290,6 +380,7 @@ def import_window(parent, opened):
             return
         state.update(busy=True,progress=label)
         stop.clear()
+        access.config(state='disabled')
         for btn in controls:
             btn.config(state='disabled')
         halt.config(state='normal')
@@ -302,6 +393,7 @@ def import_window(parent, opened):
                 win.after(100,poll)
                 return
             state['busy'] = False
+            access.config(state='disabled' if path else 'normal')
             for btn in controls:
                 btn.config(state='normal')
             halt.config(state='disabled')
@@ -318,15 +410,22 @@ def import_window(parent, opened):
     def load(new):
         if state['busy']:
             return
+        access.config(state='disabled' if new else 'normal')
         path[:] = new
         rows.clear()
         view.delete(0,'end')
         title.set('  ›  '.join(x.name for x in path) or 'Подключённые устройства')
+        allow = writable.get()
         def fetch():
             if not new:
                 return phone.listing(stop=stop)
             if len(new)==1:
-                phone.connect(new[0].key)
+                try:
+                    phone.connect(new[0].key,allow)
+                except OSError as exc:
+                    if allow:
+                        raise OSError('Нет доступа для записи. Нажмите «Устройства», снимите флажок удаления и подключитесь снова.') from exc
+                    raise
             return phone.listing(new[-1].key if len(new)>1 else 'DEVICE',stop)
         def show(items):
             rows.extend(items)
@@ -359,12 +458,19 @@ def import_window(parent, opened):
             if review:
                 if messagebox.askokcancel('Поиск дублей и похожих',
                         f'Прочитать по USB {len(files)} файлов ({size})? Это может занять много времени. '
-                        'Копии на диск не записываются. Удаление отключено.',parent=win):
+                        'Копии на диск не записываются. При проверке ничего не удаляется.',parent=win):
+                    checks = {}
+                    def erase(a,b,checksum):
+                        def finished(_):
+                            messagebox.showinfo('Photo Passport','Копия удалена с устройства.',parent=win)
+                            load(path[:])
+                        run('Перепроверяем обе фотографии…',
+                            lambda:remove_duplicate(phone,a,b,checksum,stop),finished)
                     def show_report(result):
                         status.set('Проверка завершена. Файлы на телефоне не изменены.')
-                        report(win,result)
+                        report(win,result,files,checks,erase if writable.get() else None)
                     run('Сравниваем…',lambda:matches(phone,files,stop,
-                        lambda msg:state.update(progress=msg)),show_report)
+                        lambda msg:state.update(progress=msg),checks),show_report)
                 return
             dest = filedialog.askdirectory(parent=win,title='Куда скопировать с iPhone?',mustexist=True)
             if not dest or not messagebox.askokcancel('Импорт с iPhone',

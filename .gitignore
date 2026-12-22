@@ -8,3 +8,4 @@ dist/
 *.spec
 smoke-*.txt
 PhotoPassport-Mac.zip
+phone.dll

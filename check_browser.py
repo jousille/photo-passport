@@ -44,7 +44,7 @@ def check(page, url):
 
 
 with TemporaryDirectory() as tmp, sync_playwright() as playwright:
-    root = Path(tmp)/'archive'
+    root = Path(tmp).resolve()/'archive'
     for i in range(50):
         folder = root/('2024_06_Летний_парк' if i < 49 else '2022_Зима')
         folder.mkdir(parents=True, exist_ok=True)

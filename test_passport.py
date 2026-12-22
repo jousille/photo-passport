@@ -10,7 +10,7 @@ from passport import scan, preview
 class GalleryTest(TestCase):
     def test_archive(self):
         with TemporaryDirectory() as tmp, sqlite3.connect(':memory:') as db:
-            root = Path(tmp)
+            root = Path(tmp).resolve()
             album = root/'Архив'
             album.mkdir()
             photo = album/'1.jpg'
@@ -41,7 +41,7 @@ class GalleryTest(TestCase):
         from passport import server
 
         with TemporaryDirectory() as tmp:
-            root = Path(tmp)/'photos'
+            root = Path(tmp).resolve()/'photos'
             root.mkdir()
             catalog = Path(tmp)/'test.db'
             Image.new('RGB', (120, 50)).save(root/'1.png')

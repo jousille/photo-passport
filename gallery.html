@@ -24,85 +24,170 @@ footer{margin-top:28px}button:disabled{opacity:.35;cursor:default}
 dialog{background:var(--bg);color:var(--ink);border:none;border-radius:15px;max-width:92vw;overflow-wrap:anywhere;text-align:center}
 dialog::backdrop{background:#131017cc}dialog img{display:block;max-height:72vh;max-width:85vw;object-fit:contain}
 @media(max-width:780px){aside{position:static;flex-direction:row;width:auto;flex-wrap:wrap;padding:12px}.brand{width:100%;margin:5px}aside small{display:none}aside button{padding:6px}main{margin:0;padding:20px}h1{font-size:32px}#grid{grid-template-columns:1fr 1fr}}
+
+section{margin-top:26px}#years{display:flex;gap:6px;flex-wrap:wrap}
+#years button,#back{font-size:14px;padding:8px 15px;border-radius:22px;background:var(--side)}
+#years button.active,#years button:hover,#back:hover{background:var(--rose)}
+#grid.groups{grid-template-columns:repeat(auto-fill,minmax(min(260px,100%),1fr));gap:28px 20px}
+.group{padding:0;text-align:left;min-width:0;overflow:hidden}
+.group .tile{aspect-ratio:1.52;position:relative}
+.group b{font:23px Georgia,serif;display:block;margin:12px 4px 5px;overflow-wrap:anywhere}
+.group em{font:13px system-ui;color:var(--muted);display:block;padding:0 4px 8px;overflow-wrap:anywhere}
+.tile img{position:absolute;inset:0}.tile{position:relative}
+#status{overflow-wrap:anywhere}
+#picture{min-width:220px}dialog{width:min(900px,90vw)}
+dialog img{height:66vh}dialog p{max-width:720px;margin:16px auto}
+aside{overflow:auto}
+@media(max-width:780px){#grid.groups{grid-template-columns:1fr}.brand{font-size:25px}}
 </style>
 <aside>
 <div class="brand">Photo <i>Passport</i></div>
 <small>Фототека</small>
 <button class="active" data-view="all"><span>▦</span>Все файлы</button>
+<button data-view="time"><span>◷</span>Хронология</button>
+<button data-view="events"><span>▤</span>События</button>
 <button data-view="photo"><span>▧</span>Фотографии</button>
 <button data-view="video"><span>▷</span>Видео</button>
 <button data-view="fav"><span>♡</span>Избранное</button>
-<button data-view="unknown"><span>◷</span>Без даты</button>
+<button data-view="unknown"><span>?</span>Без даты</button>
 <button id="theme" style="margin-top:auto"><span>◐</span>Сменить тему</button>
 </aside>
 <main>
 <header><h1>Все файлы</h1><input type="search" placeholder="Поиск по имени или папке" aria-label="Поиск"></header>
+<section><div id="years"></div><button id="back" hidden>← К подборкам</button></section>
 <p id="status" aria-live="polite">Открываем каталог…</p>
 <div id="grid"></div>
 <footer><button id="prev">← Назад</button><div id="page"></div><button id="next">Далее →</button></footer>
 </main>
-<dialog><div id="picture"></div><p></p><button onclick="this.closest('dialog').close()">Закрыть</button></dialog>
+<dialog><div id="picture"></div><p></p><button id="earlier">←</button><button id="pick">♡</button><button id="later">→</button>
+<button onclick="this.closest('dialog').close()">Закрыть</button></dialog>
+<script src="archive.js"></script>
 <script>
 const $=s=>document.querySelector(s), grid=$('#grid'), dlg=$('dialog')
-let items=[], view='all', page=0
+let items=[], view='all', page=0, year='', opened=null, previousPage=0, selected=0, current=[]
 const size=48
-const filters={all:x=>true, photo:x=>!x.video,video:x=>x.video,fav:x=>x.fav,unknown:x=>!x.date}
+const filters={all:x=>true,photo:x=>!x.video,video:x=>x.video,fav:x=>x.fav,unknown:x=>!x.stamp}
+const months='Январь Февраль Март Апрель Май Июнь Июль Август Сентябрь Октябрь Ноябрь Декабрь'.split(' ')
+function human(stamp){
+  if(!stamp)return 'Без даты'
+  const [y,m,d]=stamp.split('-')
+  if(!m)return y
+  return d?[d,m,y].join('.'):months[Number(m)-1]+' '+y
+}
 function preview(node,x,large=false){
-  if(x.video){node.textContent='▷  Видео · '+x.name.split('.').pop().toUpperCase(); return}
+  if(!x||x.video){node.textContent='▷  Видео';return}
   const img=new Image()
-  img.alt=x.name.split('/').pop()
+  img.alt=x.file
   img.loading=large?'eager':'lazy'
   img.onerror=()=>{if(node.contains(img))node.textContent='Нет превью'}
   img.src=(large?'large/':'thumb/')+x.id
   node.replaceChildren(img)
 }
+async function favorite(x,button){
+  button.disabled=true
+  try{
+    const res=await fetch('favorite/'+x.id,{method:'POST'})
+    if(!res.ok)throw Error()
+    x.fav=await res.json()
+    if(dlg.open)show(selected)
+    else render()
+  }catch{alert('Не удалось сохранить отметку')}
+  finally{button.disabled=false}
+}
+function show(index){
+  const x=current[index]
+  if(!x)return
+  selected=index
+  preview($('#picture'),x,true)
+  $('dialog p').textContent=x.name+' · '+human(x.stamp)+(x.date?' · EXIF':x.stamp?' · по папке':'')
+  $('#earlier').disabled=index===0
+  $('#later').disabled=index===current.length-1
+  $('#pick').textContent=x.fav?'♥ В избранном':'♡ В избранное'
+  if(!dlg.open)dlg.showModal()
+}
+$('#earlier').onclick=()=>show(selected-1)
+$('#later').onclick=()=>show(selected+1)
+$('#pick').onclick=()=>favorite(current[selected],$('#pick'))
+dlg.onkeydown=e=>{
+  if(e.key==='ArrowLeft')show(selected-1)
+  if(e.key==='ArrowRight')show(selected+1)
+}
+dlg.onclose=()=>{page=Math.floor(selected/size);render()}
+function fileCard(x,index){
+  const card=document.createElement('figure')
+  card.innerHTML='<button class="tile"></button><button class="star" aria-label="Избранное"></button><figcaption></figcaption>'
+  const [tile,star,label]=card.children
+  preview(tile,x)
+  label.textContent=x.file
+  tile.title=x.name
+  tile.onclick=()=>show(index)
+  star.classList.toggle('on',x.fav)
+  star.textContent=x.fav?'♥':'♡'
+  star.setAttribute('aria-pressed',x.fav)
+  star.onclick=()=>favorite(x,star)
+  return card
+}
+function groupCard(g){
+  const card=document.createElement('button')
+  card.className='group'
+  card.innerHTML='<span class="tile"></span><b></b><em></em>'
+  const [tile,title,detail]=card.children
+  preview(tile,g.cover)
+  const date=human(g.start)+(g.end!==g.start?' – '+human(g.end):'')
+  title.textContent=view==='events'?g.title:date
+  detail.textContent=(view==='events'?date+' · ':'')+'Файлов: '+g.files.length
+  card.title=g.key
+  card.onclick=()=>{previousPage=page;opened=g;page=0;render();scrollTo(0,0)}
+  return card
+}
 function render(){
-  const query=$('input').value.trim().toLowerCase()
-  const list=items.filter(x=>filters[view](x)&&x.name.toLowerCase().includes(query))
+  const query=$('input').value.trim().toLowerCase().replaceAll('_',' ')
+  const grouped=view==='time'||view==='events'
+  const groups=grouped&&!opened
+  $('#back').hidden=!opened
+  const years=$('#years')
+  years.replaceChildren()
+  const rows=(opened?opened.files:items).filter(x=>(grouped||filters[view](x))&&x.search.includes(query))
+  let list=rows
+  if(groups){
+    list=collections(rows,view==='events')
+    const options=[...new Set(list.map(g=>g.start.slice(0,4)||'?'))]
+    if(!options.includes(year))year=''
+    for(const y of ['',...options]){
+      const b=document.createElement('button')
+      b.textContent=y==='?'?'Без даты':y||'Все годы'
+      b.classList.toggle('active',year===y)
+      b.onclick=()=>{year=y;page=0;render()}
+      years.append(b)
+    }
+    if(year)list=list.filter(g=>(g.start.slice(0,4)||'?')===year)
+  }
+  current=groups?[]:rows
   const pages=Math.ceil(list.length/size)
   page=Math.max(0,Math.min(page,pages-1))
-  $('#status').textContent=list.length?'Файлов: '+list.length+'  ·  Сначала новые':'Здесь пока нет файлов'
+  $('h1').textContent=opened?(view==='events'?opened.title:human(opened.start)):$('aside .active').lastChild.textContent
+  const description=groups?'Подборок: '+list.length+' · Файлов: '+list.reduce((n,g)=>n+g.files.length,0):
+    (opened&&view==='events'&&opened.key?opened.key+' · ':'')+'Файлов: '+list.length
+  $('#status').textContent=list.length?description:'Здесь пока нет файлов'
   $('#prev').disabled=!page
   $('#next').disabled=page+1>=pages
   $('#page').textContent=pages?page+1+' / '+pages:''
-  grid.replaceChildren()
-  for(const x of list.slice(page*size,(page+1)*size)){
-    const card=document.createElement('figure')
-    card.innerHTML='<button class="tile"></button><button class="star" aria-label="Избранное"></button><figcaption></figcaption>'
-    const [tile,star,label]=card.children
-    preview(tile,x)
-    label.textContent=x.name.split('/').pop()
-    tile.title=x.name
-    tile.onclick=()=>{
-      preview($('#picture'),x,true)
-      $('dialog p').textContent=x.name+' · '+(x.date?x.date.slice(0,10).split('-').reverse().join('.'):'Без даты')
-      dlg.showModal()
-    }
-    star.classList.toggle('on',x.fav)
-    star.textContent=x.fav?'♥':'♡'
-    star.setAttribute('aria-pressed',x.fav)
-    star.onclick=async()=>{
-      star.disabled=true
-      try{
-        const res=await fetch('favorite/'+x.id,{method:'POST'})
-        if(!res.ok)throw Error()
-        x.fav=await res.json()
-        render()
-      }catch{star.disabled=false;$('#status').textContent='Не удалось сохранить отметку'}
-    }
-    grid.append(card)
-  }
+  grid.classList.toggle('groups',groups)
+  grid.replaceChildren(...list.slice(page*size,(page+1)*size).map((x,i)=>groups?groupCard(x):fileCard(x,page*size+i)))
 }
 for(const b of document.querySelectorAll('[data-view]'))b.onclick=()=>{
-  $('.active').classList.remove('active')
+  $('aside .active').classList.remove('active')
   b.classList.add('active')
   view=b.dataset.view
-  $('h1').textContent=b.lastChild.textContent
-  page=0;render()
+  opened=null;year='';page=0;$('input').value='';render()
 }
+$('#back').onclick=()=>{opened=null;page=previousPage;render()}
 $('#theme').onclick=()=>document.body.classList.toggle('dark')
-$('input').oninput=()=>{page=0;render()}
+$('input').oninput=()=>{page=0;opened=null;render()}
 $('#prev').onclick=()=>{page--;render();scrollTo(0,0)}
 $('#next').onclick=()=>{page++;render();scrollTo(0,0)}
-fetch('items').then(r=>r.json()).then(data=>{items=data;render()}).catch(()=>$('#status').textContent='Не удалось открыть каталог')
+fetch('items').then(r=>r.json()).then(data=>{
+  items=data.map(describe).sort((a,b)=>(b.date||b.stamp).localeCompare(a.date||a.stamp))
+  render()
+}).catch(()=>$('#status').textContent='Не удалось открыть каталог')
 </script></html>

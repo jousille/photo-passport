@@ -135,6 +135,9 @@ def server(root, catalog, items):
             if route == 'home':
                 return self.reply(Path(__file__).with_name('gallery.html').read_bytes(),
                                   'text/html; charset=utf-8')
+            if route == 'archive.js':
+                return self.reply(Path(__file__).with_name('archive.js').read_bytes(),
+                                  'text/javascript; charset=utf-8')
             if route == 'items':
                 with lock:
                     data = json.dumps(list(items.values()), ensure_ascii=False).encode()

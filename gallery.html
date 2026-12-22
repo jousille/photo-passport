@@ -141,12 +141,18 @@ aside{overflow:auto}
 #clipForm textarea{width:96%;display:block;margin:8px auto}
 #clipForm button[type=submit]{background:var(--rose)}
 #shapeInfo,#savedClip{font-size:13px;color:var(--muted)}
+#clean input[type=checkbox]{width:18px;height:18px;vertical-align:middle;accent-color:var(--accent)}
+#clean label{cursor:pointer;display:block;padding:7px 0;overflow-wrap:anywhere}
+#removedFiles{max-height:34vh;overflow:auto}
+#removeCopies,#sendEvents{background:var(--accent);color:white;margin-bottom:12px}
+#clean [hidden]{display:none}
 </style>
 <aside>
 <div class="brand">Photo <i>Passport</i></div>
 <small>Фототека</small>
 <button class="active" data-view="all"><span>▦</span>Все файлы</button>
 <button data-view="time"><span>◷</span>Хронология</button>
+<button id="openClean"><span>✧</span>Интеллектуальный разбор</button>
 <button data-view="events"><span>▤</span>События</button>
 <button data-view="portraits"><span>♙</span>Люди</button>
 <button data-view="places"><span>◎</span>Места</button>
@@ -159,7 +165,6 @@ aside{overflow:auto}
 <button data-view="unknown"><span>?</span>Без даты</button>
 <button id="studioMode"><span>◩</span>Фоторедактор</button>
 <button id="openSmart"><span>✧</span>Умный поиск</button>
-<button id="openClean"><span>◫</span>Очистка</button>
 <button id="openTransfer"><span>⇩</span>Копия на диск</button>
 <button id="theme" style="margin-top:auto"><span>◐</span>Сменить тему</button>
 </aside>
@@ -209,14 +214,19 @@ aside{overflow:auto}
 <button id="hideTransfer">Закрыть</button>
 </dialog>
 <dialog id="clean">
-<header><h2>Очистка</h2><button id="closeClean">Закрыть</button></header>
+<header><h2>Интеллектуальный разбор</h2><button id="closeClean">Закрыть</button></header>
 <p>Проверим всю открытую папку. Файлы останутся на месте. Во время анализа можно вернуться в галерею.</p>
+<button id="openBin">Корзина</button>
+<section id="recycle" hidden><p>Корзина этой папки занимает место на диске. Восстановление возвращает файл на прежнее место. Удаление навсегда необратимо.</p>
+<div id="removedFiles"></div><button id="restore">Восстановить выбранные</button><button id="purge">Удалить навсегда</button></section>
 <button id="runClean">Начать проверку</button>
 <button id="cancelClean" hidden>Остановить</button>
 <p id="cleanStatus" role="status"></p><progress hidden></progress>
 <div id="cleanResults" hidden>
 <div class="metric"></div><p>Оценка по точным копиям за вычетом защищённых файлов. Реальный объём зависит от файловой системы.</p>
 <nav></nav><p id="cleanHelp"></p>
+<button hidden id="sendEvents">План копирования по событиям</button>
+<button hidden id="removeCopies">Удалить выбранные</button>
 <div id="comparisons"></div>
 <button id="moreClean">Ещё группы</button>
 </div>

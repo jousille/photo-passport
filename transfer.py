@@ -182,8 +182,9 @@ class Transfer:
                 self.stop.clear()
                 self.folders = {k: changes.get(v, v) for k,v in self.folders.items()}
                 threading.Thread(target=self.run, args=(self.finish_plan,)).start()
-            elif command in ('choose','sort') and phase not in ('planning','copying'):
-                self.state = dict(phase='planning', sorted=command=='sort', source=str(self.root),
+            elif command in ('choose','sort','events') and phase not in ('planning','copying'):
+                self.suggestions = edits if command=='events' else None
+                self.state = dict(phase='planning', sorted=command!='choose', source=str(self.root),
                                   message='Выберите папку в системном окне')
                 self.stop.clear()
                 threading.Thread(target=self.run, args=(self.prepare,)).start()
@@ -218,6 +219,13 @@ class Transfer:
         if self.state.get('sorted'):
             self.original = self.entries
             self.folders, self.reasons = proposals(self.entries, self.root, self.dates)
+            if self.suggestions:
+                for entry in self.entries:
+                    stem = entry.source.with_suffix('')
+                    proposed = self.suggestions.get(entry.source.relative_to(self.root).as_posix())
+                    if proposed and stem in self.folders:
+                        self.folders[stem] = Path(proposed)
+                        self.reasons[stem] = 'Интеллектуальный разбор'
         self.finish_plan()
 
     def finish_plan(self):

@@ -122,7 +122,7 @@ def audit(root, items, progress):
                 raise ValueError()
             if not check_visual and not media['video'] and checksum in unreadable:
                 errors.append(key)
-            info['protected'] = bool(media['fav'] or s.st_nlink != 1 or
+            info['protected'] = bool(media['fav'] or media.get('content') or s.st_nlink != 1 or
                 siblings[Path(media['name']).with_suffix('')] > 1 or
                 any(path.with_suffix(ext).is_file() for ext in ('.aae','.AAE')))
         except (OSError,ValueError):
@@ -140,14 +140,14 @@ def audit(root, items, progress):
                 bad.append([key])
     failed = set(errors)
     exact, possible = [], 0
-    for group in twins.values():
+    for checksum,group in twins.items():
         if len(group)<2:
             continue
         group.sort(key=lambda k:(not items[k]['fav'],not files[k]['protected'],items[k]['name']))
         eligible = [k for k in group[1:] if not files[k]['protected'] and k not in failed]
         amount = len(eligible)*files[group[0]]['size']
         possible += amount
-        exact.append(dict(ids=group, amount=amount, eligible=eligible))
+        exact.append(dict(ids=group, checksum=checksum.hex(), amount=amount, eligible=eligible))
     def rank(k):
         f = files[k]
         return (items[k]['fav'],not f['flags'],f['sharp'],f['pixels'])
@@ -160,7 +160,8 @@ def audit(root, items, progress):
 
 
 class Cleanup:
-    def __init__(self, root):
+    def __init__(self, root, smart=None):
+        self.smart = smart
         self.root = root
         self.lock = threading.Lock()
         self.stop = threading.Event()
@@ -185,7 +186,11 @@ class Cleanup:
     def run(self, items):
         try:
             result = audit(self.root,items,self.progress)
-            state = dict(phase='done',total=len(items),**result)
+            from events import drafts
+            import secrets
+            self.progress('Группируем события',len(items))
+            events = drafts(self.root,items,result['similar'],self.smart,self.progress)
+            state = dict(phase='done',total=len(items),token=secrets.token_hex(16),events=events,**result)
         except InterruptedError:
             state = dict(phase='idle',step='Проверка остановлена')
         except Exception as exc:

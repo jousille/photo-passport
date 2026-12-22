@@ -139,7 +139,9 @@ def server(root, catalog, items, transfer=None, smart=None, editor=None):
     transfer = transfer or Transfer(root, MEDIA, dates={
         row['name']: row['date'] for row in items.values() if row['date']})
     load_projects(catalog,items)
-    cleanup = Cleanup(root)
+    from recycle import Bin
+    trash = Bin(root,catalog)
+    cleanup = Cleanup(root,smart)
     prefix = '/' + secrets.token_urlsafe(32) + '/'
     lock = threading.Lock()
 
@@ -190,6 +192,11 @@ def server(root, catalog, items, transfer=None, smart=None, editor=None):
             if route == 'cleanup.js':
                 return self.reply(Path(__file__).with_name('cleanup.js').read_bytes(),
                                   'text/javascript; charset=utf-8')
+            if route == 'bin':
+                with lock:
+                    rows = [dict(code=code,name=path.relative_to(root).as_posix())
+                            for code,(_,path,_,_) in trash.entries().items()]
+                return self.reply(json.dumps(rows).encode())
             if route == 'cleanup':
                 return self.reply(json.dumps(cleanup.action()).encode())
             if route == 'transfer':
@@ -249,10 +256,42 @@ def server(root, catalog, items, transfer=None, smart=None, editor=None):
                 except Exception as exc:
                     result = dict(error=str(exc))
                 return self.reply(json.dumps(result).encode())
+            if kind=='bin' and self.headers.get('Origin')=='http://'+self.server.host:
+                try:
+                    length = int(self.headers.get('Content-Length',0))
+                    if not 0<length<=65536:
+                        return self.send_error(400)
+                    ids = json.loads(self.rfile.read(length))
+                    with lock,transfer.lock,cleanup.lock:
+                        if (transfer.state['phase'] in ('planning','copying') or
+                                cleanup.state['phase']=='running' or smart.status()['phase']=='running'):
+                            raise ValueError('Дождитесь окончания анализа или копирования.')
+                        if key=='remove' and (cleanup.state['phase']!='done' or
+                                self.headers.get('X-Plan')!=cleanup.state['token']):
+                            raise ValueError('Повторите проверку.')
+                        result = trash.apply(key,ids,cleanup.state,items)
+                        cleanup.state = dict(phase='idle')
+                        transfer.state = dict(phase='idle',source=str(root))
+                        if key=='restore':
+                            with sqlite3.connect(catalog) as db:
+                                fresh = scan(root,db)
+                            load_projects(catalog,fresh)
+                            items.clear()
+                            items.update(fresh)
+                        photos = {i:root[x['name']] for i,x in items.items() if not x['video']}
+                        editor.photos = photos
+                        with smart.lock:
+                            smart.photos = photos
+                            smart.valid.intersection_update(photos)
+                            smart.state['total'] = len(photos)
+                except Exception as exc:
+                    result = dict(error=str(exc))
+                return self.reply(json.dumps(result).encode())
             if kind == 'cleanup' and key in ('start', 'cancel') and self.headers.get('Origin') == 'http://' + self.server.host:
                 with lock:
                     snapshot = {k: v.copy() for k,v in items.items()} if key == 'start' else None
-                return self.reply(json.dumps(cleanup.action(key, snapshot)).encode())
+                    result = cleanup.action(key,snapshot)
+                return self.reply(json.dumps(result).encode())
             if kind == 'transfer' and self.headers.get('Origin') == 'http://' + self.server.host:
                 try:
                     edits = None
@@ -261,7 +300,13 @@ def server(root, catalog, items, transfer=None, smart=None, editor=None):
                         if not 0 < length <= 2_000_000:
                             return self.send_error(400)
                         edits = json.loads(self.rfile.read(length))
-                    result = transfer.action(key, self.headers.get('X-Plan'), edits)
+                    with lock:
+                        if key=='events':
+                            report = cleanup.action()
+                            if report['phase']!='done' or report['token']!=self.headers.get('X-Plan'):
+                                raise ValueError()
+                            edits = {items[i]['name']:g['folder'] for g in report['events'] for i in g['ids']}
+                        result = transfer.action(key, self.headers.get('X-Plan'), edits)
                 except ValueError:
                     return self.send_error(409)
                 return self.reply(json.dumps(result).encode())

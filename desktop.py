@@ -37,6 +37,13 @@ def smoke():
     if sys.platform == "win32":
         from iphone import Phone
         Phone()
+        from PIL import ImageTk
+        window = tk.Tk()
+        window.withdraw()
+        thumb = ImageTk.PhotoImage(Image.new('RGB',(25,30)),master=window)
+        assert thumb.width()==25
+        del thumb
+        window.destroy()
     import pillow_heif
     from places import gazetteer
     assert gazetteer().place(43.25,76.95)['country']=='KZ'

@@ -86,3 +86,63 @@ class ImportTests(unittest.TestCase):
         self.assertEqual(rows,[keep,drop])
         remove_duplicate(self.phone,keep,drop,checksum,self.stop)
         self.assertEqual(rows,[keep])
+
+class DirectReviewTests(unittest.TestCase):
+    def setUp(self):
+        from io import BytesIO
+        from PIL import Image
+        from unittest.mock import Mock
+        def sample(color):
+            data = BytesIO()
+            Image.new('RGB',(20,30),color).save(data,format='PNG',compress_level=0)
+            return data.getvalue()
+        self.data = sample('red')
+        self.changed = sample('blue')
+        self.stop = threading.Event()
+        self.row = Item('1','IMG_0001.PNG',False,len(self.data),'DCIM',True)
+        self.rows = [self.row]
+        self.phone = Mock()
+        self.phone.read.side_effect = lambda key,write:write(self.data)
+        self.phone.listing.side_effect = lambda key,stop=None:list(self.rows)
+        self.phone.erase.side_effect = lambda key:self.rows.remove(self.row)
+
+    def test_preview_uses_exact_bytes_and_rechecks(self):
+        from iphone import review_photo,delete_reviewed
+        image,checksum = review_photo(self.phone,self.row,self.stop)
+        self.assertEqual(image.getpixel((0,0)),(255,0,0))
+        self.phone.erase.assert_not_called()
+        delete_reviewed(self.phone,self.row,checksum,self.stop)
+        self.phone.erase.assert_called_once_with('1')
+        self.assertEqual(self.phone.read.call_count,2)
+        self.assertEqual(self.rows,[])
+
+    def test_wrong_file_permission_or_sidecar(self):
+        from iphone import review_photo,delete_reviewed,deletion_block
+        _,checksum = review_photo(self.phone,self.row,self.stop)
+        self.assertTrue(deletion_block(self.row,self.rows,False))
+        for row in (self.row._replace(allowed=False),self.row._replace(folder=True),
+                    self.row._replace(size=0),self.row._replace(name='x.mov')):
+            with self.assertRaises(ValueError):
+                delete_reviewed(self.phone,row,checksum,self.stop)
+        self.rows.append(Item('2','IMG_0001.MOV',False,123,'DCIM'))
+        with self.assertRaises(ValueError):
+            delete_reviewed(self.phone,self.row,checksum,self.stop)
+        self.rows.pop()
+        self.assertEqual(len(self.changed),len(self.data))
+        self.data = self.changed
+        with self.assertRaises(ValueError):
+            delete_reviewed(self.phone,self.row,checksum,self.stop)
+        self.phone.erase.assert_not_called()
+
+    def test_stop_and_uncertain_device_response(self):
+        from iphone import review_photo,delete_reviewed
+        _,checksum = review_photo(self.phone,self.row,self.stop)
+        self.stop.set()
+        with self.assertRaises(InterruptedError):
+            delete_reviewed(self.phone,self.row,checksum,self.stop)
+        self.phone.erase.assert_not_called()
+        self.stop.clear()
+        self.phone.erase.side_effect = OSError('USB')
+        with self.assertRaises(RuntimeError):
+            delete_reviewed(self.phone,self.row,checksum,self.stop)
+        self.phone.erase.assert_called_once_with('1')

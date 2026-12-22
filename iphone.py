@@ -179,6 +179,76 @@ def standalone(row, peers):
             [x for x in peers if component_key(x)==component_key(row)]==[row])
 
 
+PREVIEW_LIMIT = 64*1024*1024
+
+
+def review_photo(phone, row, stop):
+    """Read only the selected photo into RAM, binding the preview to the USB bytes."""
+    from io import BytesIO
+    from PIL import ImageOps
+    if row.folder or not row.parent or Path(row.name).suffix.lower() not in {
+            '.jpg','.jpeg','.heic','.heif','.png'}:
+        raise ValueError('Для просмотра выберите одну фотографию JPEG, HEIC, HEIF или PNG.')
+    if row.size>PREVIEW_LIMIT:
+        raise ValueError('Для просмотра на телефоне выберите снимок до 64 МиБ.')
+    with BytesIO() as data:
+        def receive(block):
+            if stop.is_set():
+                raise InterruptedError()
+            if data.tell()+len(block)>PREVIEW_LIMIT:
+                raise ValueError('Снимок больше 64 МиБ.')
+            data.write(block)
+        phone.read(row.key,receive)
+        if not data.tell() or (row.size and row.size!=data.tell()):
+            raise ValueError('Не удалось прочитать снимок полностью.')
+        checksum = hashlib.sha256(data.getbuffer()).digest()
+        data.seek(0)
+        with Image.open(data) as raw:
+            raw.draft('RGB',(1000,1000))
+            raw.thumbnail((680,430))
+            image = ImageOps.exif_transpose(raw).convert('RGB')
+    if stop.is_set():
+        raise InterruptedError()
+    return image,checksum
+
+
+def deletion_block(row, peers, writable):
+    if not writable:
+        return 'Только просмотр. В разделе «Устройства» включите «Разрешить удаление с iPhone» и откройте телефон снова.'
+    if not row.allowed:
+        return 'Устройство не подтвердило право удаления этого снимка по USB.'
+    if not standalone(row,peers):
+        return 'Удаление недоступно. Есть связанные файлы, размер неизвестен или список изменился.'
+    return ''
+
+
+def delete_reviewed(phone,row,checksum,stop):
+    if not checksum or not row.allowed or not standalone(row,[row]):
+        raise ValueError('Удаление запрещено.')
+    if stop.is_set():
+        raise InterruptedError()
+    _,current = review_photo(phone,row,stop)
+    if current!=checksum:
+        raise ValueError('Снимок изменился после просмотра. Удаление отменено.')
+    reason = deletion_block(row,phone.listing(row.parent,stop),True)
+    if reason:
+        raise ValueError(reason)
+    if stop.is_set():
+        raise InterruptedError()
+    erase_and_verify(phone,row)
+
+
+def erase_and_verify(phone,row):
+    # A lost response must never trigger a second delete request.
+    try:
+        phone.erase(row.key)
+        remaining = phone.listing(row.parent)
+        if any(x.key==row.key or x.name.casefold()==row.name.casefold() for x in remaining):
+            raise ValueError()
+    except Exception as exc:
+        raise RuntimeError('Не удалось подтвердить результат удаления. Проверьте снимок на телефоне и обновите список.') from exc
+
+
 def remove_duplicate(phone, keep, drop, checksum, stop):
     if (not drop.allowed or keep.key==drop.key or not checksum or keep.size!=drop.size or
             Path(keep.name).suffix.lower()!=Path(drop.name).suffix.lower()):
@@ -201,9 +271,7 @@ def remove_duplicate(phone, keep, drop, checksum, stop):
             raise ValueError('Снимки изменились. Удаление отменено.')
     if stop.is_set():
         raise InterruptedError()
-    phone.erase(drop.key)
-    if any(x.key==drop.key for x in phone.listing(drop.parent)):
-        raise ValueError('Устройство не подтвердило удаление. Обновите список.')
+    erase_and_verify(phone,drop)
 
 
 def matches(phone, files, stop, progress, checks=None):
@@ -335,8 +403,8 @@ def import_window(parent, opened):
         return
     win = tk.Toplevel(parent)
     win.title('Photo Passport · Импорт с iPhone')
-    win.geometry('600x535')
-    win.minsize(530,460)
+    win.geometry('680x560')
+    win.minsize(600,460)
     win.transient(parent)
     win.grab_set()
     worker = ThreadPoolExecutor(max_workers=1)
@@ -348,7 +416,7 @@ def import_window(parent, opened):
     top = ttk.Frame(win,padding=12)
     top.pack(fill='x')
     writable = tk.BooleanVar(value=False)
-    access = ttk.Checkbutton(win,text='Запросить право удаления точных дублей при подключении',
+    access = ttk.Checkbutton(win,text='Разрешить удаление с iPhone · с подтверждением каждого снимка',
                              variable=writable)
     access.pack()
     ttk.Label(win,textvariable=title,wraplength=500).pack()
@@ -400,7 +468,7 @@ def import_window(parent, opened):
             try:
                 result = future.result()
             except Exception as exc:
-                status.set('Остановлено.' if stop.is_set() else HELP)
+                status.set('Остановлено.' if stop.is_set() and not isinstance(exc,RuntimeError) else str(exc))
                 if not stop.is_set() or isinstance(exc,RuntimeError):
                     messagebox.showinfo('Импорт с iPhone',str(exc),parent=win)
                 return
@@ -431,7 +499,7 @@ def import_window(parent, opened):
             rows.extend(items)
             for row in items:
                 view.insert('end',('▸  ' if row.folder else '     ')+row.name)
-            status.set(('Двойной щелчок открывает папку. Выделите папки или файлы для копирования. Оригиналы останутся на телефоне.'
+            status.set(('Двойной щелчок открывает папку или снимок. Удаление доступно в просмотре, если устройство разрешает.'
                         if new else 'Дважды нажмите на свой iPhone.') if rows else 'Список пуст. '+HELP)
         run('Читаем список…',fetch,show)
 
@@ -439,6 +507,65 @@ def import_window(parent, opened):
         selected = view.curselection()
         if not state['busy'] and len(selected)==1 and rows[selected[0]].folder:
             load(path+[rows[selected[0]]])
+        elif not state['busy'] and len(selected)==1:
+            inspect_selected()
+
+    def inspect_selected():
+        selected = view.curselection()
+        if len(selected)!=1 or rows[selected[0]].folder:
+            status.set('Выберите одну фотографию внутри папки.')
+            return
+        row = rows[selected[0]]
+        folder = path[:]
+        def preview_ready(result):
+            from PIL import ImageTk
+            image,checksum = result
+            dialog = tk.Toplevel(win)
+            dialog.transient(win)
+            dialog.title('Photo Passport · Просмотр на устройстве')
+            dialog.grab_set()
+            frame = ttk.Frame(dialog,padding=14)
+            frame.pack(fill='both',expand=True)
+            ttk.Label(frame,text='  ›  '.join(x.name for x in folder)+'  ›  '+row.name,
+                      wraplength=485).pack(pady=5)
+            image.thumbnail((max(250,min(680,win.winfo_screenwidth()-100)),
+                             max(150,min(430,win.winfo_screenheight()-320))))
+            thumb = ImageTk.PhotoImage(image,master=dialog)
+            picture = ttk.Label(frame,image=thumb)
+            picture.image = thumb
+            picture.pack()
+            reason = deletion_block(row,rows,writable.get())
+            ttk.Label(frame,wraplength=450,justify='center',text=reason or
+                      'Оригинал на устройстве. Копия на диске не создавалась. Это фото может быть единственным.').pack(pady=10)
+            status.set('Просмотр без импорта.')
+            def dismiss():
+                dialog.destroy()
+                win.grab_set()
+            def request():
+                if reason or state['busy']:
+                    return
+                if not messagebox.askyesno('Удалить оригинал с устройства?',
+                        f'Удалить {row.name} с устройства «{folder[0].name}»?\n\n'
+                        'Программа не проверяет наличие резервной копии. Корзина Photo Passport здесь не действует. '
+                        'Удаление может быть необратимым. При включённых «Фото iCloud» снимок удалится и на других устройствах. '
+                        'По USB могут быть не видны избранное и связи Live Photos.',
+                        icon='warning',default='no',parent=dialog):
+                    return
+                dismiss()
+                def finished(_):
+                    messagebox.showinfo('Photo Passport',f'Файл {row.name} удалён с устройства.',parent=win)
+                    load(folder)
+                run('Перепроверяем выбранный снимок…',
+                    lambda:delete_reviewed(phone,row,checksum,stop),finished)
+            dialog.protocol('WM_DELETE_WINDOW',dismiss)
+            dialog.bind('<Escape>',lambda event:dismiss())
+            bar = ttk.Frame(frame)
+            bar.pack()
+            back = button(bar,'Закрыть',dismiss)
+            back.focus_set()
+            if not reason:
+                button(bar,'Удалить с iPhone…',request)
+        run('Читаем снимок с телефона…',lambda:review_photo(phone,row,stop),preview_ready)
 
     def copy(review=False):
         selected = [rows[i] for i in view.curselection()]
@@ -493,6 +620,7 @@ def import_window(parent, opened):
                 button(top,'Обновить',lambda:load(path[:])),
                 button(top,'Устройства',lambda:load([])),
                 button(top,'Найти дубли и похожие',lambda:copy(True)),
+                button(bottom,'Просмотр фото…',inspect_selected),
                 button(bottom,'Выбрать все',lambda:view.selection_set(0,'end')),
                 button(bottom,'Скопировать на диск…',copy)]
     halt = button(bottom,'Стоп',cancel)

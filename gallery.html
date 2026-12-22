@@ -76,6 +76,22 @@ aside{overflow:auto}
 #clean .qualityList{display:grid;grid-template-columns:repeat(auto-fill,minmax(min(230px,100%),1fr));gap:10px}
 #clean .qualityList article{margin:0}
 #clean .qualityList .compare{display:block}
+#smart{width:min(1050px,94vw);text-align:left;padding:28px}
+#smart h2{font:32px Georgia,serif;margin:0}
+#smart p{color:var(--muted);line-height:1.5}
+#smart progress{width:100%;accent-color:var(--accent)}
+#smart form{display:flex;gap:8px;margin:14px 0}
+#smart form input{flex:1;min-width:0}
+#smart form button,#analyse{background:var(--rose)}
+#smartGrid{display:grid;gap:14px;grid-template-columns:repeat(auto-fill,minmax(min(160px,100%),1fr))}
+#smartGrid input{width:100%;padding:8px;cursor:text}
+#smartGrid img{object-fit:contain}
+#smartGrid canvas{width:100%}
+#smartGrid figure button{padding:6px}
+#smartGrid .tile{padding:0}
+#smartGrid .original{font-size:12px;color:var(--muted);overflow-wrap:anywhere}
+#smart details{margin:12px 0}
+#smart summary{cursor:pointer}
 </style>
 <aside>
 <div class="brand">Photo <i>Passport</i></div>
@@ -87,6 +103,7 @@ aside{overflow:auto}
 <button data-view="video"><span>▷</span>Видео</button>
 <button data-view="fav"><span>♡</span>Избранное</button>
 <button data-view="unknown"><span>?</span>Без даты</button>
+<button id="openSmart"><span>✧</span>Умный поиск</button>
 <button id="openClean"><span>◫</span>Очистка</button>
 <button id="openTransfer"><span>⇩</span>Копия на диск</button>
 <button id="theme" style="margin-top:auto"><span>◐</span>Сменить тему</button>
@@ -129,6 +146,20 @@ aside{overflow:auto}
 </div>
 </dialog>
 <dialog id="cleanZoom"><div></div><p></p><button>Закрыть</button></dialog>
+<dialog id="smart">
+<header><h2>Умный поиск</h2><button id="smartClose">Закрыть</button></header>
+<p>Анализ фотографий и лиц на этом компьютере. Снимки и имена остаются в локальном каталоге.</p>
+<details><summary>Как подключить модели</summary>
+<p>Один раз установите requirements-ai.txt и запустите local_models.py по инструкции в README. После загрузки моделей интернет не нужен.</p></details>
+<button id="analyse">Анализировать фото</button><button id="pauseAI" hidden>Остановить</button>
+<button id="people">Люди</button>
+<p id="aiState" role="status"></p><progress hidden></progress>
+<form><input aria-label="Запрос по содержанию" placeholder="Например, собака у моря" maxlength="250" required><button>Найти</button></form>
+<div id="prompts"></div>
+<p id="aiMessage" role="status"></p><div id="smartGrid"></div>
+<footer><button id="aiBack" hidden>← Назад</button><button id="aiNext" hidden>Далее →</button></footer>
+</dialog>
+<dialog id="aiZoom"><div></div><p></p><button>Закрыть</button></dialog>
 <script src="archive.js"></script>
 <script>
 const $=s=>document.querySelector(s), grid=$('#grid'), dlg=$('dialog')
@@ -392,4 +423,4 @@ transferDialog.onclose=()=>clearTimeout(timer)
 $('#choose').onclick=()=>syncTransfer('choose')
 $('#copy').onclick=()=>syncTransfer('copy')
 $('#stop').onclick=()=>syncTransfer('cancel')
-</script><script src="cleanup.js"></script></html>
+</script><script src="cleanup.js"></script><script src="smart.js"></script></html>

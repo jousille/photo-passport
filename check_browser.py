@@ -9,6 +9,8 @@ from playwright.sync_api import sync_playwright, expect
 
 from passport import scan, server, MEDIA
 from transfer import Transfer
+from smart import Smart
+from test_smart import FixtureEngine
 
 
 def check(page, url):
@@ -97,7 +99,8 @@ with TemporaryDirectory() as tmp, sync_playwright() as playwright:
     db = sqlite3.connect(catalog)
     review = scan(check_root, db)
     db.close()
-    with server(check_root, catalog, review) as http:
+    ai=Smart(check_root, catalog, review, FixtureEngine)
+    with server(check_root, catalog, review, smart=ai) as http:
         Thread(target=http.serve_forever, daemon=True).start()
         try:
             browser = playwright.chromium.launch()
@@ -113,6 +116,18 @@ with TemporaryDirectory() as tmp, sync_playwright() as playwright:
             page.keyboard.press('Escape')
             page.click('[data-category="quality"]')
             expect(page.locator('#comparisons')).to_contain_text('Очень тёмный кадр')
+            page.click('#closeClean')
+            page.click('#openSmart')
+            page.click('#analyse')
+            expect(page.locator('#aiState')).to_contain_text('Готово 2 из 2')
+            page.click('#people')
+            page.locator('#smartGrid input').first.fill('Юля')
+            page.locator('#smartGrid figure').first.get_by_text('Сохранить').click()
+            page.locator('#prompts').get_by_text('Юля').click()
+            expect(page.locator('#smartGrid figcaption')).to_have_count(2)
+            page.fill('#smart form input','Юля на море')
+            page.click('#smart form button')
+            expect(page.locator('#smartGrid figcaption')).to_have_count(2)
             assert len(list(check_root.iterdir())) == 2
             browser.close()
         finally:

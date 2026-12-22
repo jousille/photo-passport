@@ -46,6 +46,6 @@ jobs:
         with:
           python-version: '3.12'
       - run: python -m pip install torch --index-url https://download.pytorch.org/whl/cpu
-      - run: python -m pip install -r requirements-ai.txt
+      - run: python -m pip install -r requirements-ai.txt scikit-image
       - run: python local_models.py
       - run: python check_models.py

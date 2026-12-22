@@ -16,6 +16,7 @@ import webbrowser
 from PIL import Image, ImageOps
 from transfer import Transfer
 from cleanup import Cleanup
+from smart import Smart
 
 try:
     import pillow_heif
@@ -120,7 +121,8 @@ def preview(root, name, edge):
         return out.getvalue()
 
 
-def server(root, catalog, items, transfer=None):
+def server(root, catalog, items, transfer=None, smart=None):
+    smart = smart or Smart(root, catalog, items)
     transfer = transfer or Transfer(root, MEDIA, dates={
         row['name']: row['date'] for row in items.values() if row['date']})
     cleanup = Cleanup(root)
@@ -156,6 +158,11 @@ def server(root, catalog, items, transfer=None):
             if route == 'archive.js':
                 return self.reply(Path(__file__).with_name('archive.js').read_bytes(),
                                   'text/javascript; charset=utf-8')
+            if route == 'smart.js':
+                return self.reply(Path(__file__).with_name('smart.js').read_bytes(),
+                                  'text/javascript; charset=utf-8')
+            if route == 'smart':
+                return self.reply(json.dumps(smart.status()).encode())
             if route == 'cleanup.js':
                 return self.reply(Path(__file__).with_name('cleanup.js').read_bytes(),
                                   'text/javascript; charset=utf-8')
@@ -178,6 +185,18 @@ def server(root, catalog, items, transfer=None):
 
         def do_POST(self):
             kind, _, key = self.route().partition('/')
+            if kind == 'smart' and self.headers.get('Origin') == 'http://' + self.server.host:
+                try:
+                    length = int(self.headers.get('Content-Length',0))
+                    if not 0 <= length <= 4096:
+                        raise ValueError('Слишком длинный запрос')
+                    payload = json.loads(self.rfile.read(length) or b'{}')
+                    if not isinstance(payload,dict):
+                        raise ValueError('Проверьте запрос')
+                    result = smart.action(key,payload)
+                except Exception as exc:
+                    result = dict(error=str(exc))
+                return self.reply(json.dumps(result).encode())
             if kind == 'cleanup' and key in ('start', 'cancel') and self.headers.get('Origin') == 'http://' + self.server.host:
                 with lock:
                     snapshot = {k: v.copy() for k,v in items.items()} if key == 'start' else None

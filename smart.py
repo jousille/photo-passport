@@ -1,10 +1,23 @@
 """Local resumable image index. Names are assigned to individual reference faces."""
 from contextlib import closing
 import json
+import re
 import sqlite3
 import threading
 from PIL import Image, ImageOps
 from local_models import Models
+
+
+PERSON = re.compile(
+    r'\b(?:человек|люди|людей|мужчин[аы]|женщин[аы]|девушк[аи]|реб[её]нок|дети|детей|'
+    r'мальчик|девочка|парень|друзья|семья|селфи|портрет)\b',re.IGNORECASE)
+
+
+def rank_text(query, text, vectors, visible_faces):
+    # Boost, do not exclude: the person can be turned away or distant.
+    bonus = 0.075 if PERSON.search(query) else 0
+    return {key:float(vector @ text) + (bonus if key in visible_faces else 0)
+            for key,vector in vectors}
 
 
 class Smart:
@@ -158,8 +171,10 @@ class Smart:
             if query and ids:
                 with self.compute:
                     text=self.engine().text(query)
-                scores={key:float(np.frombuffer(blob,'<f4') @ text) for key,blob in
-                        db.execute('SELECT id,embedding FROM vision1') if key in ids}
+                visible = {r[0] for r in db.execute('SELECT DISTINCT photo FROM faces1')} if PERSON.search(query) else set()
+                vectors = ((key,np.frombuffer(blob,'<f4')) for key,blob in
+                           db.execute('SELECT id,embedding FROM vision1') if key in ids)
+                scores = rank_text(query,text,vectors,visible)
         return dict(ids=sorted(scores,key=scores.get,reverse=True)[:200],person=bool(refs))
 
     def action(self, command, data):

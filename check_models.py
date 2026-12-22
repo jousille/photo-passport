@@ -11,13 +11,16 @@ assert scores[0][0] > scores[0][1] and scores[1][1] > scores[1][0]
 # Public test images bundled with scikit-image, no access to a user library.
 from skimage import data
 import numpy as np
+from smart import rank_text
 
 coffee, cat, portrait = [models.image(Image.fromarray(im)) for im in
                         (data.coffee(),data.chelsea(),data.astronaut())]
 for i,query in enumerate(('чашка кофе','кошка','человек в скафандре')):
-    scores = np.stack([coffee[0],cat[0],portrait[0]]) @ models.text(query)
+    samples = [coffee,cat,portrait]
+    scores = rank_text(query, models.text(query), enumerate(x[0] for x in samples),
+                       {n for n,x in enumerate(samples) if x[1]})
     print(query,scores)
-    assert scores.argmax()==i
+    assert max(scores,key=scores.get)==i
 assert portrait[1]
 second = models.image(Image.fromarray(data.astronaut()).resize((448,448)))[1]
 assert second and max(float(a @ b) for _,a in portrait[1] for _,b in second) >= .48

@@ -301,11 +301,13 @@ def server(root, catalog, items, transfer=None, smart=None, editor=None):
                             return self.send_error(400)
                         edits = json.loads(self.rfile.read(length))
                     with lock:
-                        if key=='events':
+                        if key in ('events','themes'):
                             report = cleanup.action()
                             if report['phase']!='done' or report['token']!=self.headers.get('X-Plan'):
                                 raise ValueError()
-                            edits = {items[i]['name']:g['folder'] for g in report['events'] for i in g['ids']}
+                            if not report[key]:
+                                raise ValueError()
+                            edits = {items[i]['name']:g['folder'] for g in report[key] for i in g['ids']}
                         result = transfer.action(key, self.headers.get('X-Plan'), edits)
                 except ValueError:
                     return self.send_error(409)

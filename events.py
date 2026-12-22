@@ -50,8 +50,39 @@ def annotations(smart, progress):
     return people, scenes
 
 
-def drafts(root, items, similar, smart, progress):
+NEUTRAL = {'Другое','Портреты','Семья и дети','Дом и интерьер'}
+SEPARATE = {'Скриншоты','Документы'}
+
+
+def semantic_batches(batch,scenes):
+    # A short sequence of portraits between two café shots stays at the café.
+    # A new sustained subject starts a separate event even within one hour.
+    tags = [next((scenes[k] for k in ids if scenes.get(k) and scenes[k] not in NEUTRAL),None)
+            for ids,_ in batch]
+    runs = []
+    for i,tag in enumerate(tags):
+        if not tag:
+            continue
+        if not runs or tag!=runs[-1][0]:
+            runs.append([tag,i,1])
+        else:
+            runs[-1][2]+=1
+    cuts = [0]
+    previous = None
+    for tag,start,count in runs:
+        if count<2:
+            continue
+        if previous and previous!=tag:
+            cuts.append(start)
+        previous = tag
+    cuts.append(len(batch))
+    return [batch[a:b] for a,b in zip(cuts,cuts[1:])]
+
+
+def drafts(root, items, similar, smart, progress, predictions=None):
     people, scenes = annotations(smart,progress)
+    if predictions:
+        scenes.update({k:v for k,v in predictions.items() if v!='Другое'})
     related = {k:n for n,g in enumerate(similar) for k in g}
     dates = {x['name']:x.get('date') for x in items.values()}
     stems, groups, byday = defaultdict(list), defaultdict(list), defaultdict(list)
@@ -60,8 +91,14 @@ def drafts(root, items, similar, smart, progress):
     for ids in stems.values():
         paths = [root/items[i]['name'] for i in ids]
         folder,t,_ = basis(paths,root,dates)
+        topic = next((scenes[k] for k in ids if scenes.get(k)),None)
         if folder:
+            if topic and (folder.name=='Без_даты' or folder.name.endswith('_Разное')):
+                folder = folder/safe_name(topic) if folder.name=='Без_даты' else folder.parent/safe_name(folder.parent.name+'_'+topic)
             groups[folder.as_posix()].extend(ids)
+            continue
+        if topic in SEPARATE:
+            groups[f'{t.year}/{t.year}_{topic}'].extend(ids)
             continue
         place = next((items[i].get('place') for i in ids if items[i].get('place')),None)
         byday[t.date()].append((t,ids,(place or {}).get('title',''),
@@ -81,14 +118,16 @@ def drafts(root, items, similar, smart, progress):
             previous = city or previous
             known.update(names)
             seen.update(visual)
+        batches = [part for batch in batches for part in semantic_batches(batch,scenes)]
         for batch in batches:
             ids = [i for keys,_ in batch for i in keys]
             cities = Counter(c for _,c in batch if c)
             labels = Counter(scenes[k] for k in ids if scenes.get(k))
             names = Counter(n for k in ids for n in people[k])
             parts = [day.strftime('%Y_%m_%d')]
-            if labels and labels.most_common(1)[0][1]>=2:
-                parts.append(labels.most_common(1)[0][0])
+            strong = Counter({k:n for k,n in labels.items() if k not in NEUTRAL and n>=2})
+            if labels:
+                parts.append((strong or labels).most_common(1)[0][0])
             if cities:
                 parts.append(cities.most_common(1)[0][0])
             parts.extend(n for n,count in names.most_common(2) if count>=2)

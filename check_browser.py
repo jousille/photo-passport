@@ -122,7 +122,11 @@ with TemporaryDirectory() as tmp, sync_playwright() as playwright:
     output = check_root.parent/'exports'
     output.mkdir()
     editor=Editor(check_root,catalog,review,lambda:output)
-    with server(check_root, catalog, review, smart=ai,editor=editor) as http:
+    from unittest.mock import patch
+    thematic = root.parent/'topics'
+    thematic.mkdir()
+    with server(check_root, catalog, review, smart=ai,editor=editor,
+                transfer=Transfer(check_root, MEDIA, lambda:thematic)) as http:
         Thread(target=http.serve_forever, daemon=True).start()
         try:
             browser = playwright.chromium.launch()
@@ -130,7 +134,14 @@ with TemporaryDirectory() as tmp, sync_playwright() as playwright:
             page.goto(http.url)
             expect(page.locator('#grid figure')).to_have_count(2)
             page.click('#openClean')
-            page.click('#runClean')
+            with patch('scene_model.MODEL',photo), patch('scene_model.classify',return_value={i:'Кафе и рестораны' for i in review}):
+                page.click('#runClean')
+                expect(page.locator('#comparisons h3')).to_contain_text('Кафе и рестораны')
+            page.click('#sendEvents')
+            expect(page.locator('#tree summary')).to_contain_text('Кафе_и_рестораны')
+            page.click('#hideTransfer')
+            page.click('#openClean')
+            page.click('[data-category="exact"]')
             expect(page.locator('#comparisons figure')).to_have_count(2)
             expect(page.locator('#clean .metric')).to_contain_text(str(photo.stat().st_size))
             page.locator('#comparisons .tile').first.click()

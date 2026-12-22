@@ -188,9 +188,14 @@ class Cleanup:
             result = audit(self.root,items,self.progress)
             from events import drafts
             import secrets
+            from scene_model import MODEL, classify, themes
+            labels,topics = {},[]
+            if MODEL.is_file() and self.smart:
+                labels = classify(self.root,items,self.smart.catalog,self.progress)
+                topics = themes(items,labels)
             self.progress('Группируем события',len(items))
-            events = drafts(self.root,items,result['similar'],self.smart,self.progress)
-            state = dict(phase='done',total=len(items),token=secrets.token_hex(16),events=events,**result)
+            events = drafts(self.root,items,result['similar'],self.smart,self.progress,labels)
+            state = dict(phase='done',total=len(items),token=secrets.token_hex(16),events=events,themes=topics,labels=labels,**result)
         except InterruptedError:
             state = dict(phase='idle',step='Проверка остановлена')
         except Exception as exc:

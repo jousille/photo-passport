@@ -182,8 +182,9 @@ class Transfer:
                 self.stop.clear()
                 self.folders = {k: changes.get(v, v) for k,v in self.folders.items()}
                 threading.Thread(target=self.run, args=(self.finish_plan,)).start()
-            elif command in ('choose','sort','events') and phase not in ('planning','copying'):
-                self.suggestions = edits if command=='events' else None
+            elif command in ('choose','sort','events','themes') and phase not in ('planning','copying'):
+                self.suggestions = edits if command in ('events','themes') else None
+                self.by_theme = command=='themes'
                 self.state = dict(phase='planning', sorted=command!='choose', source=str(self.root),
                                   message='Выберите папку в системном окне')
                 self.stop.clear()
@@ -224,7 +225,7 @@ class Transfer:
                     stem = entry.source.with_suffix('')
                     proposed = self.suggestions.get(entry.source.relative_to(self.root).as_posix())
                     if proposed and stem in self.folders:
-                        self.folders[stem] = Path(proposed)
+                        self.folders[stem] = Path(safe_name(proposed)) if self.by_theme else Path(proposed)
                         self.reasons[stem] = 'Интеллектуальный разбор'
         self.finish_plan()
 
@@ -239,7 +240,7 @@ class Transfer:
         reason = ('Недостаточно места' if free < self.required else
                   'Все файлы уже есть в архиве' if self.entries and not count else
                   'Подходящих файлов нет' if not self.entries else '')
-        self.progress(preview=self.preview, phase='blocked' if reason else 'ready', message=reason,
+        self.progress(preview=self.preview, themes=self.by_theme, phase='blocked' if reason else 'ready', message=reason,
                       required=self.required, free=free, count=count, samples=samples,
                       duplicates=len(self.entries)-count, token=secrets.token_hex(16))
 

@@ -215,7 +215,7 @@ aside{overflow:auto}
 </dialog>
 <dialog id="clean">
 <header><h2>Интеллектуальный разбор</h2><button id="closeClean">Закрыть</button></header>
-<p>Проверим всю открытую папку. Файлы останутся на месте. Во время анализа можно вернуться в галерею.</p>
+<p>В готовой версии ИИ распознаёт сюжеты на компьютере. Первая проверка может занять время. Во время анализа можно вернуться в галерею. Файлы останутся на месте.</p>
 <button id="openBin">Корзина</button>
 <section id="recycle" hidden><p>Корзина этой папки занимает место на диске. Восстановление возвращает файл на прежнее место. Удаление навсегда необратимо.</p>
 <div id="removedFiles"></div><button id="restore">Восстановить выбранные</button><button id="purge">Удалить навсегда</button></section>
@@ -535,7 +535,7 @@ async function syncTransfer(command=''){
     planToken=s.token||''
     const busy=['planning','copying'].includes(s.phase)
     const lines=['Откуда · '+s.source]
-    if(s.sorted!=null)lines.unshift(s.sorted?'По годам и событиям':'Исходная структура')
+    if(s.sorted!=null)lines.unshift(s.themes?'По смыслу':s.sorted?'По годам и событиям':'Исходная структура')
     if(s.destination)lines.push('Куда · '+s.destination)
     if(s.count!=null){
       lines.push('', 'Копировать · '+s.count+'   /   Дубликаты · '+s.duplicates,

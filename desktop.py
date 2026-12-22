@@ -45,11 +45,16 @@ def smoke():
         root = base/'Проверка'
         root.mkdir()
         Image.new('RGB',(120,90),'red').save(root/'1.jpg')
-        from scene_model import Classifier
-        assert Classifier().predict(root/'1.jpg')
         http, _, _, count = open_gallery(root,base/'test.db',lambda: '')
         try:
             assert count==1
+            from cleanup import Cleanup
+            from smart import Smart
+            with closing(sqlite3.connect(base/'test.db')) as db:
+                items = scan(root,db)
+            review = Cleanup(root,Smart(root,base/'test.db',items))
+            review.run(items)
+            assert review.state.get('themes') and len(review.state['labels'])==1, review.state
             for route in ('','items','clips.js','thumb/1','earth.svg','editor.js','archive.js','albums.js',
                           'memories.js','travel.js','smart.js','cleanup.js'):
                 with urlopen(http.url+route,timeout=10) as response:

@@ -68,3 +68,56 @@ class Classifier:
         if best<.19 or best-second<.004:
             return 'Другое'
         return label
+
+
+def classify(root,items,catalog,progress,engine=None):
+    from contextlib import closing
+    import sqlite3
+    import stat
+    labels = {}
+    with closing(sqlite3.connect(catalog,timeout=20)) as db:
+        db.execute('''CREATE TABLE IF NOT EXISTS scenes1(
+            media INTEGER PRIMARY KEY, revision TEXT, stamp TEXT, label TEXT)''')
+        old = {key:(stamp,label) for key,stamp,label in db.execute(
+            'SELECT media,stamp,label FROM scenes1 WHERE revision=?',(VERSION,))}
+        for n,(key,row) in enumerate(items.items()):
+            progress('Распознаём сюжеты на компьютере',n)
+            if row['video']:
+                continue
+            path = root/row['name']
+            try:
+                s = path.lstat()
+                if not stat.S_ISREG(s.st_mode) or path.resolve(strict=True)!=path or not path.is_relative_to(root):
+                    continue
+                stamp = f'{s.st_mtime_ns}/{s.st_size}'
+                if key in old and old[key][0]==stamp:
+                    labels[key] = old[key][1]
+                    continue
+                if engine is None:
+                    engine = Classifier()
+                label = engine.predict(path)
+                after = path.lstat()
+                if (s.st_mtime_ns,s.st_size)!=(after.st_mtime_ns,after.st_size):
+                    continue
+            except (OSError,Image.DecompressionBombError,ValueError,SyntaxError):
+                if engine is None:
+                    raise
+                continue
+            labels[key] = label
+            with db:
+                db.execute('INSERT OR REPLACE INTO scenes1 VALUES (?,?,?,?)',(key,VERSION,stamp,label))
+    return labels
+
+
+def themes(items,labels):
+    from collections import defaultdict
+    bundles,groups = defaultdict(list),defaultdict(list)
+    for i,row in items.items():
+        bundles[Path(row['name']).with_suffix('')].append(i)
+    for ids in bundles.values():
+        topic = next((labels[i] for i in ids if i in labels and labels[i]!='Другое'),None)
+        if not topic:
+            topic = 'Видео' if all(items[i]['video'] for i in ids) else 'Другое'
+        groups[topic].extend(ids)
+    return [dict(folder=topic,ids=ids) for topic,ids in sorted(groups.items(),
+            key=lambda pair:(pair[0] in {'Видео','Другое'},-len(pair[1]),pair[0]))]

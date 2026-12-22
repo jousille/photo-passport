@@ -51,16 +51,17 @@
     panel.close()
     planToken=reportData.token
     transferDialog.showModal()
-    syncTransfer('events')
+    syncTransfer(tab)
   }
   const categories={
-    events:['События','Предварительные группы по дате, перерывам в съёмке и доступным местам. При наличии ИИ-индекса учитываем сюжеты и подписанные лица. В плане копирования можно проверить и переименовать папки.'],
+    themes:['По смыслу','Фотографии сгруппированы по содержанию независимо от даты и папки. Модель может ошибаться. Неуверенные ответы попадают в «Другое». Отдельные видео не распознаются.'],
+    events:['События','Группы по времени, месту и смене сюжета. Существующие папки событий сохраняются. В плане копирования можно проверить и переименовать папки.'],
     exact:['Точные копии','Сравнение по SHA-256. В каждой группе оставляем минимум один экземпляр. Избранное, связанные файлы и жёсткие ссылки защищены в расчёте.'],
     similar:['Похожие','Сравниваем контуры и цвета. Первым показываем избранное или кадр, который стоит посмотреть в первую очередь по освещению, резкости и разрешению.'],
     quality:['Качество','Проверьте кадры вручную. Ночная съёмка, снег или мягкий фокус могут быть авторским выбором.'],
     errors:['Не прочитаны','Файл пуст, недоступен или его не удалось декодировать. Проверьте подключение диска и поддержку формата.']
   }
-  let timer, reportData, catalog, tab='exact', offset=0, generation=0
+  let timer, reportData, catalog, tab='auto', offset=0, generation=0
   function node(tag,text,parent){
     const el=document.createElement(tag)
     el.textContent=text
@@ -98,6 +99,7 @@
       }
       label.append(' В корзину')
     }
+    if(tab==='events'&&reportData.labels[id])node('strong',reportData.labels[id],caption)
     if(tab==='similar'&&index===0)node('strong','Первый выбор',caption)
     if(tab==='quality')node('strong',f.flags.join(' · '),caption)
     node('div',x.name,caption)
@@ -107,7 +109,7 @@
     const list=reportData[tab], container=$('#comparisons')
     for(const group of list.slice(offset,offset+10)){
       const ids=group.ids||group, article=node('article','',container)
-      if(tab==='events')node('h3',group.folder+' · '+ids.length,article)
+      if(tab==='events'||tab==='themes')node('h3',group.folder+' · '+ids.length,article)
       if(tab==='exact'||tab==='similar'){
         node('h3','Файлов в группе · '+ids.length+(tab==='exact'?'   /   Можно освободить до '+bytes(group.amount):''),article)
       }
@@ -130,12 +132,15 @@
   function select(name){
     tab=name
     remove.hidden=name!=='exact'
-    $('#sendEvents').hidden=name!=='events'||!reportData.events.length
+    $('#sendEvents').hidden=!['events','themes'].includes(name)||!reportData[name].length
+    $('#sendEvents').textContent=name==='themes'?'План копирования по темам':'План копирования по событиям'
+    $('#clean .metric').hidden=$('#clean .metric + p').hidden=name!=='exact'
     count()
     offset=0
     const nav=$('#clean nav')
     nav.replaceChildren()
     for(const [key,[label]] of Object.entries(categories)){
+      if(key==='themes'&&!reportData.themes.length)continue
       const b=node('button',label+' · '+reportData[key].length,nav)
       b.dataset.category=key
       b.classList.toggle('active',key===name)
@@ -174,7 +179,8 @@
         reportData=s
         $('#cleanStatus').textContent='В каталоге · '+s.total+'   /   Не прочитано · '+s.errors.length
         $('#clean .metric').textContent='Можно освободить до '+bytes(s.possible)
-        select(command?'exact':tab)
+        if(s.themes.length)$('#cleanStatus').textContent+='   /   ИИ обработал фото · '+Object.keys(s.labels).length
+        select(tab==='auto'?(s.themes.length?'themes':'exact'):tab)
       }
     }catch{
       $('#cleanStatus').textContent='Не удалось получить результат. Проверьте, запущена ли программа.'
@@ -186,7 +192,7 @@
   $('#openClean').onclick=()=>{panel.showModal();sync()}
   $('#closeClean').onclick=()=>panel.close()
   panel.onclose=()=>clearTimeout(timer)
-  $('#runClean').onclick=()=>{tab='exact';sync('start')}
+  $('#runClean').onclick=()=>{tab='auto';sync('start')}
   $('#cancelClean').onclick=()=>sync('cancel')
   $('#moreClean').onclick=page
   $('#cleanZoom button').onclick=()=>zoom.close()

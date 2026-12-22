@@ -165,8 +165,10 @@ def server(root, catalog, items, transfer=None, smart=None, editor=None):
         def do_GET(self):
             route = self.route()
             if route == 'home':
-                return self.reply(Path(__file__).with_name('gallery.html').read_bytes(),
-                                  'text/html; charset=utf-8')
+                page = Path(__file__).with_name('gallery.html').read_bytes()
+                if getattr(sys,'frozen',False):
+                    page = page.replace(b'</style>',b'#openSmart, [data-view="portraits"] {display:none}</style>',1)
+                return self.reply(page,'text/html; charset=utf-8')
             if route == 'earth.svg':
                 return self.reply(Path(__file__).with_name(route).read_bytes(), 'image/svg+xml')
             if route in ('editor.js','archive.js','albums.js','memories.js','travel.js'):
